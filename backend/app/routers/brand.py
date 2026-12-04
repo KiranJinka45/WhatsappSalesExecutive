@@ -84,20 +84,82 @@ def update_brand_profile(
                 )
             update_data["whatsapp_business_account_id"] = waba
 
-        # Check duplicate WhatsApp number
-        if "whatsapp_number" in update_data and update_data["whatsapp_number"]:
-            num = str(update_data["whatsapp_number"]).strip()
-            update_data["whatsapp_number"] = num
-            if num != org.whatsapp_number:
-                exists = db.query(models.Organization).filter(
-                    models.Organization.whatsapp_number == num,
-                    models.Organization.id != org.id
-                ).first()
-                if exists:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="This WhatsApp number is already connected to another brand."
-                    )
+        # Check duplicate WhatsApp number / phone_number_id across tenants (with Meta API proof-of-ownership reclaim)
+        target_num = str(update_data.get("whatsapp_number") or "").strip() or None
+        target_phone_id = str(update_data.get("whatsapp_phone_number_id") or "").strip() or None
+        if "whatsapp_number" in update_data:
+            update_data["whatsapp_number"] = target_num
+        if "whatsapp_phone_number_id" in update_data:
+            update_data["whatsapp_phone_number_id"] = target_phone_id
+
+        if target_num or target_phone_id:
+            from sqlalchemy import or_, text
+            from ..config import settings
+            from ..security import decrypt_token
+            import httpx
+
+            raw_tok = update_data.get("whatsapp_access_token") or org.whatsapp_access_token
+            plain_tok = None
+            if raw_tok:
+                if str(raw_tok).startswith("enc:"):
+                    try:
+                        plain_tok = decrypt_token(raw_tok)
+                    except Exception:
+                        plain_tok = None
+                else:
+                    plain_tok = str(raw_tok).strip()
+
+            db.is_admin = True
+            try:
+                try:
+                    db.execute(text("SET LOCAL app.current_tenant = ''"))
+                except Exception:
+                    pass
+                filters = []
+                if target_num:
+                    filters.append(models.Organization.whatsapp_number == target_num)
+                if target_phone_id:
+                    filters.append(models.Organization.whatsapp_phone_number_id == target_phone_id)
+
+                conflicts = db.query(models.Organization).filter(
+                    models.Organization.id != org.id,
+                    or_(*filters)
+                ).all()
+
+                if conflicts:
+                    verified_owner = False
+                    check_phone_id = target_phone_id or org.whatsapp_phone_number_id
+                    if check_phone_id and plain_tok:
+                        try:
+                            meta_res = httpx.get(
+                                f"{settings.WHATSAPP_API_BASE_URL}/{settings.META_API_VERSION}/{check_phone_id}",
+                                params={"fields": "display_phone_number"},
+                                headers={"Authorization": f"Bearer {plain_tok}"},
+                                timeout=10.0
+                            )
+                            if meta_res.status_code == 200:
+                                display_digits = "".join(c for c in str(meta_res.json().get("display_phone_number") or "") if c.isdigit())
+                                target_digits = "".join(c for c in str(target_num or "") if c.isdigit())
+                                if not target_digits or not display_digits or display_digits.endswith(target_digits[-10:]):
+                                    verified_owner = True
+                        except Exception as meta_err:
+                            logger.warning(f"Meta ownership check failed: {meta_err}")
+
+                    if verified_owner:
+                        for conflict_org in conflicts:
+                            if target_num and conflict_org.whatsapp_number == target_num:
+                                conflict_org.whatsapp_number = None
+                            if target_phone_id and conflict_org.whatsapp_phone_number_id == target_phone_id:
+                                conflict_org.whatsapp_phone_number_id = None
+                            conflict_org.is_whatsapp_connected = 0
+                        db.flush()
+                    else:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="This WhatsApp number is already connected to another brand."
+                        )
+            finally:
+                db.is_admin = False
 
         from ..security import encrypt_token
         for field, value in update_data.items():

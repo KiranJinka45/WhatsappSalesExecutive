@@ -246,6 +246,7 @@ export default function Settings({ token }) {
         returns: returnPolicy,
         faqs: faqText,
         operating_mode: operatingMode,
+        shadow_mode: operatingMode === 'SHADOW',
         whatsapp_phone_number_id: whatsappPhoneNumberId,
         whatsapp_business_account_id: whatsappWabaId,
         whatsapp_access_token: whatsappAccessToken
@@ -659,6 +660,20 @@ export default function Settings({ token }) {
                 <div>
                   <div style={{ fontWeight: '700', color: operatingMode === 'HUMAN_APPROVAL' ? '#818cf8' : '#fff' }}>👤 Human Approval Pilot Mode</div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>AI drafts responses to Inbox. Merchant must approve or edit before sending.</div>
+                </div>
+              </label>
+
+              <label style={{ ...styles.radioLabel, borderColor: operatingMode === 'AUTONOMOUS' ? '#10b981' : 'rgba(255,255,255,0.1)', background: operatingMode === 'AUTONOMOUS' ? 'rgba(16,185,129,0.08)' : 'transparent' }}>
+                <input 
+                  type="radio" 
+                  name="operatingMode" 
+                  value="AUTONOMOUS" 
+                  checked={operatingMode === 'AUTONOMOUS'} 
+                  onChange={() => setOperatingMode('AUTONOMOUS')} 
+                />
+                <div>
+                  <div style={{ fontWeight: '700', color: operatingMode === 'AUTONOMOUS' ? '#34d399' : '#fff' }}>⚡ Autonomous AI Mode (Live)</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>AI automatically replies directly to customers on WhatsApp using your catalog.</div>
                 </div>
               </label>
             </div>
