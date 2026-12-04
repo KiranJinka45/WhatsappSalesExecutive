@@ -208,9 +208,21 @@ export default function Catalog({ token }) {
       <div style={styles.leftCol}>
         {/* 1. Bulk Catalog Upload Zone */}
         <div className="glass-panel" style={styles.card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 style={{ margin: 0 }}>Bulk Catalog Ingestion (CSV)</h3>
-            <span className="badge badge-ai" style={{ fontSize: '0.7rem' }}>ON CONFLICT UPSERT</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: '600', letterSpacing: '-0.01em' }}>Bulk Catalog Ingestion (CSV)</h3>
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(false)}
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+              style={styles.iconToggleBtn}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+                <polyline points="15 9 12 12 15 15" />
+              </svg>
+            </button>
           </div>
           
           <form onSubmit={handleUploadCSV} style={styles.uploadForm}>
@@ -404,38 +416,23 @@ export default function Catalog({ token }) {
       {/* 3. Product Inventory List */}
       <div className="glass-panel" style={styles.rightCol}>
         <div style={styles.header}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen((prev) => !prev)}
-              title={isSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-              aria-label={isSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.35rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--glass-border)',
-                background: 'rgba(255, 255, 255, 0.05)',
-                color: 'var(--text-primary)',
-                cursor: 'pointer',
-                fontSize: '0.8rem',
-                fontWeight: '500',
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <line x1="9" y1="3" x2="9" y2="21" />
-                {isSidebarOpen ? (
-                  <polyline points="15 9 12 12 15 15" />
-                ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            {!isSidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(true)}
+                title="Expand sidebar"
+                aria-label="Expand sidebar"
+                style={styles.iconToggleBtn}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <line x1="9" y1="3" x2="9" y2="21" />
                   <polyline points="13 9 16 12 13 15" />
-                )}
-              </svg>
-              <span>{isSidebarOpen ? 'Collapse' : 'Expand'}</span>
-            </button>
-            <h3 style={{ margin: 0 }}>Product Inventory ({products.length})</h3>
+                </svg>
+              </button>
+            )}
+            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: '600', letterSpacing: '-0.01em' }}>Product Inventory ({products.length})</h3>
           </div>
           <input
             type="text"
@@ -536,14 +533,30 @@ const styles = {
     display: 'flex',
     gap: '1rem',
     height: 'calc(100vh - 90px)',
-    padding: '0 1rem',
+    width: '100%',
+    padding: 0,
   },
   leftCol: {
-    width: '420px',
+    width: '380px',
+    flexShrink: 0,
     display: 'flex',
     flexDirection: 'column',
-    gap: '1rem',
+    gap: '0.85rem',
     overflowY: 'auto',
+  },
+  iconToggleBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '30px',
+    height: '30px',
+    padding: 0,
+    borderRadius: '6px',
+    border: '1px solid var(--glass-border)',
+    background: 'rgba(255, 255, 255, 0.04)',
+    color: 'var(--text-secondary)',
+    cursor: 'pointer',
+    flexShrink: 0,
   },
   rightCol: {
     flex: 1,
