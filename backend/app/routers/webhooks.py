@@ -655,23 +655,72 @@ def process_message_async(
                     
                 logger.info(f"Refined search query for {conv_id}: '{search_query}'")
                 query_embedding = ai_service.get_embedding(search_query)
-                
+
+                # Deterministic SQL filtering by org, stock, price, category/item, color, and fabric
+                import re as _re
+                from sqlalchemy import or_
+                budget_max = entities.get("budget_max")
+                if budget_max is None:
+                    m_under = _re.search(r'(?:under|below|within|less than|upto|up to)\s*₹?\s*(\d[\d,]*)', message_text, _re.IGNORECASE)
+                    if m_under:
+                        try:
+                            budget_max = float(m_under.group(1).replace(",", ""))
+                            entities["budget_max"] = budget_max
+                        except ValueError:
+                            pass
+                budget_min = entities.get("budget_min")
+
+                base_query = db.query(models.Product).outerjoin(models.Category).filter(
+                    models.Product.organization_id == org_uuid,
+                    models.Product.stock_count > 0
+                )
+                if budget_min is not None:
+                    base_query = base_query.filter(models.Product.price >= float(budget_min))
+                if budget_max is not None:
+                    base_query = base_query.filter(models.Product.price <= float(budget_max))
+
+                # Apply item/category/fabric/color filters if extracted
+                item_term = (entities.get("product_type") or "").strip()
+                if item_term and item_term.lower() not in ("unknown", "saree", "sarees"):
+                    # Support multi-word phrases like "vintage kanchipuram" by matching each significant token
+                    tokens = [t for t in _re.split(r'[\s_]+', item_term) if len(t) > 2 and t.lower() not in ("saree", "sarees")]
+                    for tok in tokens:
+                        pat = f"%{tok}%"
+                        base_query = base_query.filter(
+                            or_(
+                                models.Product.name.ilike(pat),
+                                models.Product.description.ilike(pat),
+                                models.Product.fabric.ilike(pat),
+                                models.Category.name.ilike(pat),
+                            )
+                        )
+                if entities.get("color") and str(entities["color"]).lower() != "unknown":
+                    base_query = base_query.filter(models.Product.color.ilike(f"%{entities['color']}%"))
+                if entities.get("fabric") and str(entities["fabric"]).lower() != "unknown":
+                    fab = str(entities["fabric"]).strip()
+                    base_query = base_query.filter(
+                        or_(
+                            models.Product.fabric.ilike(f"%{fab}%"),
+                            models.Product.name.ilike(f"%{fab}%"),
+                            models.Category.name.ilike(f"%{fab}%"),
+                        )
+                    )
+
                 # Check if embedding is zero vector (fallback to text matching if offline/missing API key)
                 is_zero_vector = all(v == 0.0 for v in query_embedding) if query_embedding else True
-                
+
                 catalog_matches = []
                 if not is_zero_vector:
                     try:
-                        catalog_matches = db.query(models.Product).order_by(
+                        catalog_matches = base_query.order_by(
                             models.Product.embedding.cosine_distance(query_embedding)
-                        ).limit(5).all()
+                        ).limit(6).all()
                     except Exception as vec_err:
                         logger.warning(f"Vector search failed in database: {vec_err}. Falling back to keyword search.")
                         catalog_matches = []
 
                 if is_zero_vector or not catalog_matches:
-                    # Offline / Exception fallback: keyword/text search on name, sku, description, color, fabric
-                    keywords = [w.strip() for w in search_query.lower().split() if len(w.strip()) > 2]
+                    keywords = [w.strip() for w in search_query.lower().split() if len(w.strip()) > 2 and w.strip() not in ("saree", "sarees", "under", "below")]
                     filters = []
                     for kw in keywords:
                         filters.append(models.Product.name.ilike(f"%{kw}%"))
@@ -679,16 +728,13 @@ def process_message_async(
                         filters.append(models.Product.description.ilike(f"%{kw}%"))
                         filters.append(models.Product.color.ilike(f"%{kw}%"))
                         filters.append(models.Product.fabric.ilike(f"%{kw}%"))
-                    
+                        filters.append(models.Category.name.ilike(f"%{kw}%"))
+
                     if filters:
-                        from sqlalchemy import or_
-                        catalog_matches = db.query(models.Product).filter(or_(*filters)).limit(5).all()
-                    else:
-                        catalog_matches = db.query(models.Product).limit(5).all()
-                        
-                    # If still no keyword matches, fallback to returning the top 5 products
+                        catalog_matches = base_query.filter(or_(*filters)).order_by(models.Product.price.asc()).limit(6).all()
+
                     if not catalog_matches:
-                        catalog_matches = db.query(models.Product).limit(5).all()
+                        catalog_matches = base_query.order_by(models.Product.price.asc()).limit(6).all()
                 
                 catalog_context = [{
                     "sku": p.sku,
@@ -970,6 +1016,94 @@ def process_message_async(
                 logger.warning(f"Outbound delivery skipped/failed: {dispatch_res.get('error')}. Reply preserved in AI_ACTIVE mode for dashboard.")
             else:
                 logger.info(f"Generated and sent reply via {getattr(conv, 'channel', 'whatsapp')}: '{ai_reply}' for customer: {conv.customer_phone}")
+                # Send matching product images + filtered catalog link when products were matched
+                if catalog_context:
+                    sent_img_count = 0
+                    for item in catalog_context:
+                        if sent_img_count >= 3:
+                            break
+                        urls = item.get("image_urls") or []
+                        valid_url = next((u.strip() for u in urls if isinstance(u, str) and u.strip().startswith("http")), None)
+                        if not valid_url:
+                            continue
+                        caption = f"{item['name']} — ₹{int(item['price'])}"
+                        img_res = dispatch_channel_message(
+                            org=org,
+                            channel=getattr(conv, "channel", "whatsapp"),
+                            recipient_id=conv.customer_phone,
+                            text=caption,
+                            media_url=valid_url,
+                        )
+                        if img_res.get("status") != "failed":
+                            sent_img_count += 1
+                            img_msg = models.Message(
+                                conversation_id=conv.id,
+                                sender="ai",
+                                message_type="image",
+                                content=caption,
+                                media_url=valid_url,
+                                status="sent",
+                                metadata_={"sku": item["sku"], "price": item["price"], "intent": intent},
+                            )
+                            db.add(img_msg)
+                            db.commit()
+                            db.refresh(img_msg)
+                            manager.broadcast(str(org_uuid), "new_message", {
+                                "conversation_id": str(conv.id),
+                                "message": {
+                                    "id": str(img_msg.id),
+                                    "sender": img_msg.sender,
+                                    "channel": getattr(conv, "channel", "whatsapp"),
+                                    "message_type": "image",
+                                    "content": img_msg.content,
+                                    "media_url": img_msg.media_url,
+                                    "status": "sent",
+                                    "created_at": (img_msg.created_at or datetime.now(timezone.utc)).isoformat(),
+                                },
+                            })
+                            time.sleep(0.2)
+
+                    import re as _re_slug
+                    slug = _re_slug.sub(r'[^a-z0-9]+', '-', org.name.lower()).strip('-')
+                    max_p = entities.get("budget_max")
+                    cat_q = (entities.get("product_type") or "").strip()
+                    frontend_base = os.getenv("FRONTEND_PUBLIC_URL", "https://closely-frontend.onrender.com").rstrip("/")
+                    qs_parts = []
+                    if cat_q:
+                        qs_parts.append(f"category={cat_q.replace(' ', '%20')}")
+                    if max_p is not None:
+                        qs_parts.append(f"max_price={int(float(max_p))}")
+                    gallery_url = f"{frontend_base}/catalog/{slug}" + (f"?{'&'.join(qs_parts)}" if qs_parts else "")
+                    link_text = f"Browse more matching sarees in our catalog: {gallery_url}"
+                    dispatch_channel_message(
+                        org=org,
+                        channel=getattr(conv, "channel", "whatsapp"),
+                        recipient_id=conv.customer_phone,
+                        text=link_text,
+                    )
+                    link_msg = models.Message(
+                        conversation_id=conv.id,
+                        sender="ai",
+                        message_type="text",
+                        content=link_text,
+                        status="sent",
+                        metadata_={"intent": intent, "gallery_url": gallery_url},
+                    )
+                    db.add(link_msg)
+                    db.commit()
+                    db.refresh(link_msg)
+                    manager.broadcast(str(org_uuid), "new_message", {
+                        "conversation_id": str(conv.id),
+                        "message": {
+                            "id": str(link_msg.id),
+                            "sender": link_msg.sender,
+                            "channel": getattr(conv, "channel", "whatsapp"),
+                            "message_type": "text",
+                            "content": link_msg.content,
+                            "status": "sent",
+                            "created_at": (link_msg.created_at or datetime.now(timezone.utc)).isoformat(),
+                        },
+                    })
             
             # Always preserve AI_ACTIVE status and mark message as sent for live dashboard
             conv.status = "AI_ACTIVE"
