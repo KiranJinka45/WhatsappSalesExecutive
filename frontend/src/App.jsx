@@ -31,6 +31,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('inbox');
   const [brandName, setBrandName] = useState('Closely Boutique');
   const [brandPhone, setBrandPhone] = useState(null);
+  const [skipOnboarding, setSkipOnboarding] = useState(false);
   const [publicView, setPublicView] = useState('landing'); // 'landing', 'login', 'signup'
   const [isPublicCatalog, setIsPublicCatalog] = useState(false);
   const [tenantSlug, setTenantSlug] = useState('');
@@ -107,7 +108,11 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setBrandName(data.name || 'Closely Boutique');
-        setBrandPhone(data.whatsapp_number || null);
+        setBrandPhone(
+          data.whatsapp_number ||
+          data.whatsapp_phone_number_id ||
+          (data.is_whatsapp_connected ? 'connected' : null)
+        );
       }
     } catch (err) {
       console.error("Error fetching brand profile:", err);
@@ -127,6 +132,7 @@ export default function App() {
     setToken(null);
     setIsAuthenticated(false);
     setBrandPhone(null);
+    setSkipOnboarding(false);
     setPublicView('landing');
   };
 
@@ -167,7 +173,7 @@ export default function App() {
   }
 
   // Authenticated but not onboarded yet
-  if (!brandPhone) {
+  if (!brandPhone && !skipOnboarding) {
     return (
       <Suspense fallback={<div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', backgroundColor: 'var(--bg-primary)' }}><div className="spinner"></div></div>}>
         <Onboarding 
@@ -175,6 +181,8 @@ export default function App() {
           onOnboardingComplete={(whatsappNum) => {
             setBrandPhone(whatsappNum);
           }}
+          onSkipToDashboard={() => setSkipOnboarding(true)}
+          onLogout={handleLogout}
         />
       </Suspense>
     );

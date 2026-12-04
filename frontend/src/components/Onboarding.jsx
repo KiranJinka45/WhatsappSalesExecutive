@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { apiFetch } from '../api';
 import { launchEmbeddedSignup } from '../utils/metaEmbeddedSignup';
 
-export default function Onboarding({ initialBrandName, onOnboardingComplete }) {
+export default function Onboarding({ initialBrandName, onOnboardingComplete, onSkipToDashboard, onLogout }) {
   const [step, setStep] = useState(1);
   const [name, setName] = useState(initialBrandName || '');
   const [whatsappNumber, setWhatsappNumber] = useState('');
@@ -154,6 +154,26 @@ export default function Onboarding({ initialBrandName, onOnboardingComplete }) {
   return (
     <div style={styles.container}>
       <div className="glass-panel" style={styles.card}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem' }}>
+          {onSkipToDashboard ? (
+            <button
+              type="button"
+              onClick={onSkipToDashboard}
+              style={{ background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-secondary)', padding: '0.35rem 0.75rem', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}
+            >
+              Open Dashboard &rarr;
+            </button>
+          ) : <div />}
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              style={{ background: 'transparent', border: '1px solid rgba(255, 107, 107, 0.35)', color: '#ff8787', padding: '0.35rem 0.75rem', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}
+            >
+              Sign Out
+            </button>
+          )}
+        </div>
         <div style={styles.header}>
           <span style={styles.badge}>Merchant Onboarding • Step {step} of 4</span>
           <h2 style={styles.title}>
