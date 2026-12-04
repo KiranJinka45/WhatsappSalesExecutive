@@ -25,6 +25,7 @@ export default function Catalog({ token }) {
   const [success, setSuccess] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   useEffect(() => {
     fetchProducts();
@@ -75,6 +76,7 @@ export default function Catalog({ token }) {
   };
 
   const handleEditClick = (product) => {
+    setIsSidebarOpen(true);
     setEditingProductId(product.id);
     setSku(product.sku || '');
     setName(product.name || '');
@@ -202,6 +204,7 @@ export default function Catalog({ token }) {
 
   return (
     <div style={styles.container}>
+      {isSidebarOpen && (
       <div style={styles.leftCol}>
         {/* 1. Bulk Catalog Upload Zone */}
         <div className="glass-panel" style={styles.card}>
@@ -396,11 +399,44 @@ export default function Catalog({ token }) {
           </form>
         </div>
       </div>
+      )}
 
       {/* 3. Product Inventory List */}
       <div className="glass-panel" style={styles.rightCol}>
         <div style={styles.header}>
-          <h3>Product Inventory ({products.length})</h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen((prev) => !prev)}
+              title={isSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+              aria-label={isSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.35rem 0.65rem',
+                borderRadius: '6px',
+                border: '1px solid var(--glass-border)',
+                background: 'rgba(255, 255, 255, 0.05)',
+                color: 'var(--text-primary)',
+                cursor: 'pointer',
+                fontSize: '0.8rem',
+                fontWeight: '500',
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+                {isSidebarOpen ? (
+                  <polyline points="15 9 12 12 15 15" />
+                ) : (
+                  <polyline points="13 9 16 12 13 15" />
+                )}
+              </svg>
+              <span>{isSidebarOpen ? 'Collapse' : 'Expand'}</span>
+            </button>
+            <h3 style={{ margin: 0 }}>Product Inventory ({products.length})</h3>
+          </div>
           <input
             type="text"
             className="form-input"
