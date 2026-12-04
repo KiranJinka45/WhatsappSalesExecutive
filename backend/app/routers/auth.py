@@ -151,10 +151,12 @@ def forgot_password(
                 )
                 if res.status_code >= 400:
                     print(f"[PASSWORD RESET] Resend API error {res.status_code} for {user.email}: {res.text}", flush=True)
+                    print(f"[PASSWORD RESET] Fallback 6-digit code for {user.email}: {code} (valid 10m)", flush=True)
                 else:
                     print(f"[PASSWORD RESET] Sent OTP email via Resend to {user.email}", flush=True)
             except Exception as email_err:
                 print(f"[PASSWORD RESET] Resend request failed for {user.email}: {email_err}", flush=True)
+                print(f"[PASSWORD RESET] Fallback 6-digit code for {user.email}: {code} (valid 10m)", flush=True)
         else:
             print(f"[PASSWORD RESET] 6-digit verification code for {user.email}: {code} (valid 10m)", flush=True)
 
