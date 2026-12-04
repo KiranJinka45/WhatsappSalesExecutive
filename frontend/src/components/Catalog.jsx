@@ -209,7 +209,6 @@ export default function Catalog({ token }) {
             <h3 style={{ margin: 0 }}>Bulk Catalog Ingestion (CSV)</h3>
             <span className="badge badge-ai" style={{ fontSize: '0.7rem' }}>ON CONFLICT UPSERT</span>
           </div>
-          <p style={styles.subtitle}>Upload CSV to atomically upsert product inventory, validate business constraints, and trigger vector embeddings.</p>
           
           <form onSubmit={handleUploadCSV} style={styles.uploadForm}>
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
@@ -237,32 +236,6 @@ export default function Catalog({ token }) {
 
           {error && <div style={styles.error}>{error}</div>}
           {success && <div style={styles.success}>{success}</div>}
-
-          {/* Structured Import Summary Report */}
-          {importSummary && (
-            <div style={{ marginTop: '0.75rem', background: 'rgba(255, 255, 255, 0.03)', border: '1px solid var(--glass-border)', padding: '0.75rem', borderRadius: '6px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                <strong style={{ fontSize: '0.85rem' }}>📊 Ingestion Summary</strong>
-                <span className={`badge ${importSummary.status === 'success' ? 'badge-success' : 'badge-warning'}`} style={{ fontSize: '0.7rem' }}>
-                  {importSummary.status}
-                </span>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem', textAlign: 'center', marginBottom: '0.5rem' }}>
-                <div style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.2)', padding: '0.4rem', borderRadius: '4px' }}>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#10b981' }}>{importSummary.created}</div>
-                  <div style={{ fontSize: '0.65rem', color: 'var(--text-secondary)' }}>Created</div>
-                </div>
-                <div style={{ background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.2)', padding: '0.4rem', borderRadius: '4px' }}>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#3b82f6' }}>{importSummary.updated}</div>
-                  <div style={{ fontSize: '0.65rem', color: 'var(--text-secondary)' }}>Updated</div>
-                </div>
-                <div style={{ background: importSummary.invalid_rows > 0 ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255, 255, 255, 0.05)', border: importSummary.invalid_rows > 0 ? '1px solid rgba(239, 68, 68, 0.2)' : '1px solid var(--glass-border)', padding: '0.4rem', borderRadius: '4px' }}>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: importSummary.invalid_rows > 0 ? '#ef4444' : 'var(--text-secondary)' }}>{importSummary.invalid_rows}</div>
-                  <div style={{ fontSize: '0.65rem', color: 'var(--text-secondary)' }}>Invalid Rows</div>
-                </div>
-              </div>
-            </div>
-          )}
 
           {importErrors.length > 0 && (
             <div style={{ marginTop: '0.5rem', maxHeight: '140px', overflowY: 'auto', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '0.5rem', borderRadius: '4px', fontSize: '0.75rem' }}>
