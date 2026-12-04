@@ -222,6 +222,29 @@ async def lifespan(app: FastAPI):
                     except Exception as enc_err:
                         logger.debug(f"Legacy token auto-encryption check skipped: {enc_err}")
 
+                if 'instagram_business_account_id' not in org_columns:
+                    logger.info("Auto-repair: Adding 'instagram_business_account_id' to organizations...")
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN instagram_business_account_id VARCHAR(64)"))
+                if 'instagram_page_id' not in org_columns:
+                    logger.info("Auto-repair: Adding 'instagram_page_id' to organizations...")
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN instagram_page_id VARCHAR(64)"))
+                if 'instagram_access_token' not in org_columns:
+                    logger.info("Auto-repair: Adding 'instagram_access_token' to organizations...")
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN instagram_access_token TEXT"))
+                if 'is_instagram_connected' not in org_columns:
+                    logger.info("Auto-repair: Adding 'is_instagram_connected' to organizations...")
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN is_instagram_connected BOOLEAN DEFAULT FALSE"))
+                if 'conversations' in inspector.get_table_names():
+                    conv_columns = [c['name'] for c in inspector.get_columns('conversations')]
+                    if 'channel' not in conv_columns:
+                        logger.info("Auto-repair: Adding 'channel' to conversations...")
+                        conn.execute(text("ALTER TABLE conversations ADD COLUMN channel VARCHAR(20) DEFAULT 'whatsapp'"))
+                if 'messages' in inspector.get_table_names():
+                    msg_columns = [c['name'] for c in inspector.get_columns('messages')]
+                    if 'channel' not in msg_columns:
+                        logger.info("Auto-repair: Adding 'channel' to messages...")
+                        conn.execute(text("ALTER TABLE messages ADD COLUMN channel VARCHAR(20) DEFAULT 'whatsapp'"))
+
                 # Check if whatsapp_onboarding_audit_logs table exists
                 if 'whatsapp_onboarding_audit_logs' not in inspector.get_table_names():
                     logger.info("Auto-repair: Creating missing 'whatsapp_onboarding_audit_logs' table...")
