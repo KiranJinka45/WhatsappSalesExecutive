@@ -1182,7 +1182,7 @@ def process_message_async(
             policies_ctx = (org.policies or {}) if org else {}
 
             from ..ai.orchestrator import _mock_reply_fallback
-            fallback_text = _mock_reply_fallback(message_text, catalog_ctx, policies_ctx)
+            fallback_text = _mock_reply_fallback(message_text, catalog_ctx, policies_ctx, brand_name=(org.name if org else "our store"))
 
             fallback_msg = models.Message(
                 conversation_id=conv.id,

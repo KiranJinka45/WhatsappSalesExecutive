@@ -8,13 +8,14 @@ from ..services.cognee_service import cognee_service
 
 logger = logging.getLogger(__name__)
 
-def _mock_reply_fallback(customer_msg: str, catalog_context: List[Dict[str, Any]], policies_context: Dict[str, Any], is_first_message: bool = True) -> str:
+def _mock_reply_fallback(customer_msg: str, catalog_context: List[Dict[str, Any]], policies_context: Dict[str, Any], is_first_message: bool = True, brand_name: str = "our store") -> str:
     msg_lower = customer_msg.lower()
-    greeting_prefix = "Namaste! 🙏 Welcome to Pushpalatha Silks! " if is_first_message else ""
+    display_brand = (policies_context or {}).get("brand_name") or brand_name or "our store"
+    greeting_prefix = f"Namaste! 🙏 Welcome to {display_brand}! " if is_first_message else ""
     
     # 0. Greetings & Casual Pleasantries ("hi", "hello", "hi bro", "hey", "namaste")
     if any(g in msg_lower for g in ["hi", "hello", "hey", "namaste", "good morning", "good evening"]) and not any(w in msg_lower for w in ["saree", "kurti", "dress", "lehenga", "under", "price", "cost", "timing", "open", "location", "shipping", "return"]):
-        return "Namaste! 🙏 Welcome to Pushpalatha Silks! How can I help you today?" if is_first_message else "How can I help you today?"
+        return f"Namaste! 🙏 Welcome to {display_brand}! How can I help you today?" if is_first_message else "How can I help you today?"
 
     # 1. Store info & timings request
     if any(w in msg_lower for w in ["open", "hours", "timing", "address", "location", "where is", "map"]):
@@ -30,7 +31,7 @@ def _mock_reply_fallback(customer_msg: str, catalog_context: List[Dict[str, Any]
     elif catalog_context:
         item = catalog_context[0]
         img_url = item.get('image_urls')[0] if item.get('image_urls') and len(item.get('image_urls')) > 0 else ""
-        img_suffix = f"\n\nView: {img_url}" if img_url else ""
+        img_suffix = f"\n\nView: {img_url}" if isinstance(img_url, str) and img_url.strip().startswith("http") else ""
         return f"{greeting_prefix}We have the {item.get('name')} for ₹{int(float(item.get('price', 0)))}.{img_suffix}"
     else:
         return f"{greeting_prefix}We have a gorgeous collection of silk sarees. What color or budget range are you looking for?"
@@ -44,7 +45,7 @@ def generate_reply(
     detected_language: Optional[str] = None,
     detected_script: Optional[str] = None,
     customer_name: str = "Customer",
-    brand_name: str = "Pushpalatha Silks",
+    brand_name: str = "our store",
     **kwargs
 ) -> str:
     """
@@ -151,10 +152,10 @@ AI:"""
         
         # If all LLM providers failed, trigger intelligent fallback grounded in catalog context
         if response.provider == "fallback":
-            return _mock_reply_fallback(customer_msg, catalog_context, policies_context, is_first_message=is_first_message)
+            return _mock_reply_fallback(customer_msg, catalog_context, policies_context, is_first_message=is_first_message, brand_name=brand_name)
             
         if not raw_reply:
-            return _mock_reply_fallback(customer_msg, catalog_context, policies_context, is_first_message=is_first_message)
+            return _mock_reply_fallback(customer_msg, catalog_context, policies_context, is_first_message=is_first_message, brand_name=brand_name)
             
         # Run policy validation
         is_valid, final_reply, violations = validate_reply(raw_reply, catalog_context, policies_context)
