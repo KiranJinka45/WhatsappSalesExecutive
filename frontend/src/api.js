@@ -43,20 +43,18 @@ export async function apiFetch(path, options = {}) {
     }
   }
 
-  // Attach Clerk session token or stored token as Authorization header
+  // Prefer explicit stored JWT token (email/password login), then fall back to Clerk session token
   let bearerToken = null;
-  if (typeof window !== 'undefined' && window.Clerk?.session) {
+  const storedToken = localStorage.getItem('closely_token');
+  if (storedToken && storedToken !== 'null' && storedToken !== 'undefined' && storedToken !== 'cookie-auth' && storedToken !== '[object Object]') {
+    bearerToken = storedToken;
+  }
+
+  if (!bearerToken && typeof window !== 'undefined' && window.Clerk?.session) {
     try {
       bearerToken = await window.Clerk.session.getToken();
     } catch (e) {
       console.warn("Could not retrieve Clerk session token:", e);
-    }
-  }
-  
-  if (!bearerToken) {
-    const storedToken = localStorage.getItem('closely_token');
-    if (storedToken && storedToken !== 'null' && storedToken !== 'undefined' && storedToken !== 'cookie-auth' && storedToken !== '[object Object]') {
-      bearerToken = storedToken;
     }
   }
 

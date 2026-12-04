@@ -43,6 +43,7 @@ def get_token(request: Request) -> str:
             token = request.query_params.get("token")
 
     if not token or token in ("null", "undefined", "cookie-auth", "clerk-auth"):
+        print(f"[AUTH 401] get_token missing/invalid token on {getattr(request.url, 'path', '')}", flush=True)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
@@ -99,6 +100,7 @@ def get_current_user(token: str = Depends(get_token), db: Session = Depends(get_
             raise credentials_exception
 
     if not user_id:
+        print("[AUTH 401] get_current_user empty user_id after JWT decode", flush=True)
         raise credentials_exception
         
     db.is_admin = True
@@ -125,12 +127,14 @@ def get_current_user(token: str = Depends(get_token), db: Session = Depends(get_
                 raise credentials_exception
             user = db.query(models.User).options(joinedload(models.User.organization)).filter(models.User.id == user_uuid).first()
     except Exception as e:
+        print(f"[AUTH 401] Error querying user during authentication: {e}", flush=True)
         logger.warning(f"Error querying user during authentication: {e}")
         raise credentials_exception
     finally:
         db.is_admin = False
         
     if user is None or user.organization_id is None or (user.organization and user.organization.deleted_at is not None):
+        print(f"[AUTH 401] User lookup failed or org deleted (user_found={user is not None}, org_id={getattr(user, 'organization_id', None)})", flush=True)
         raise credentials_exception
         
     # Set both context variable and session attribute
