@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     CLERK_FRONTEND_API_URL: Optional[str] = "https://next-tadpole-8179.clerk.accounts.dev"
     CLERK_JWKS_URL: Optional[str] = "https://next-tadpole-8179.clerk.accounts.dev/.well-known/jwks.json"
 
+    # Resend Transactional Email (Password Reset OTPs)
+    RESEND_API_KEY: Optional[str] = None
+    RESEND_FROM_EMAIL: str = "Closely AI <onboarding@resend.dev>"
+
     # LangSmith / LangChain LLM Observability & Tracing
     LANGCHAIN_TRACING_V2: bool = True
     LANGCHAIN_API_KEY: Optional[str] = None

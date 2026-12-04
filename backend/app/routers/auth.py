@@ -2,6 +2,7 @@ import hmac
 import logging
 import os
 import secrets
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func
@@ -125,7 +126,37 @@ def forgot_password(
         code = f"{secrets.randbelow(900000) + 100000}"
         r = get_redis_client()
         r.set(f"pwd_reset:{normalized_email}", code, ex=600)
-        logger.info(f"[PASSWORD RESET] 6-digit verification code for {user.email}: {code} (valid 10m)")
+
+        resend_key = (security.settings.RESEND_API_KEY or "").strip()
+        if resend_key:
+            try:
+                res = httpx.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {resend_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "from": security.settings.RESEND_FROM_EMAIL,
+                        "to": [user.email],
+                        "subject": "Closely AI — Your Password Reset Code",
+                        "html": (
+                            f"<p>Hi {user.name or 'there'},</p>"
+                            f"<p>Your 6-digit Closely AI password reset code is:</p>"
+                            f"<h2 style='letter-spacing:4px;'>{code}</h2>"
+                            f"<p>This code expires in 10 minutes.</p>"
+                        ),
+                    },
+                    timeout=10.0,
+                )
+                if res.status_code >= 400:
+                    print(f"[PASSWORD RESET] Resend API error {res.status_code} for {user.email}: {res.text}", flush=True)
+                else:
+                    print(f"[PASSWORD RESET] Sent OTP email via Resend to {user.email}", flush=True)
+            except Exception as email_err:
+                print(f"[PASSWORD RESET] Resend request failed for {user.email}: {email_err}", flush=True)
+        else:
+            print(f"[PASSWORD RESET] 6-digit verification code for {user.email}: {code} (valid 10m)", flush=True)
 
     return {
         "status": "ok",
