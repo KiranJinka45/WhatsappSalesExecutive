@@ -1,15 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../api';
-import { SignInButton, SignUpButton, useUser } from '@clerk/react';
+import { useUser } from '@clerk/react';
 
 export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLanding }) {
   const { isSignedIn, user } = useUser();
   const [isSignup, setIsSignup] = useState(initialMode === 'signup');
+  const [forgotStep, setForgotStep] = useState(null); // null | 'request' | 'reset'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [name, setName] = useState('');
   const [orgName, setOrgName] = useState('');
   const [error, setError] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [slowLoadNotice, setSlowLoadNotice] = useState(false);
 
@@ -116,6 +120,48 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
     }
   };
 
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
+    setLoading(true);
+    try {
+      if (forgotStep === 'request') {
+        const res = await apiFetch('/api/auth/forgot-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email.trim() }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Failed to request reset code.');
+        setInfoMessage(data.message || 'Reset code generated. Check your email or Render backend logs.');
+        setForgotStep('reset');
+      } else if (forgotStep === 'reset') {
+        const res = await apiFetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email.trim(),
+            code: resetCode.trim(),
+            new_password: newPassword,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Failed to reset password.');
+        setForgotStep(null);
+        setIsSignup(false);
+        setResetCode('');
+        setNewPassword('');
+        setPassword('');
+        setInfoMessage(data.message || 'Password updated! Please sign in with your new password.');
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div style={styles.container}>
       <button 
@@ -134,6 +180,73 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
           <p style={styles.subtitle}>Your Autonomous AI Sales Employee</p>
         </div>
 
+        {forgotStep ? (
+          <form onSubmit={handleForgotSubmit} style={styles.form}>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Email Address</label>
+              <input
+                type="email"
+                className="form-input"
+                placeholder="kiran@brand.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            {forgotStep === 'reset' && (
+              <>
+                <div style={styles.inputGroup}>
+                  <label style={styles.label}>6-Digit Reset Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="123456"
+                    maxLength={6}
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    required
+                  />
+                </div>
+                <div style={styles.inputGroup}>
+                  <label style={styles.label}>New Password (min 8 chars)</label>
+                  <input
+                    type="password"
+                    className="form-input"
+                    placeholder="••••••••"
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                  />
+                </div>
+              </>
+            )}
+
+            {error && <div style={styles.error}>{error}</div>}
+            {infoMessage && (
+              <div style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#6ee7b7', padding: '0.6rem', borderRadius: '6px', fontSize: '0.82rem' }}>
+                {infoMessage}
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-primary" style={styles.button} disabled={loading}>
+              {loading ? 'Processing...' : forgotStep === 'request' ? 'Send Reset Code' : 'Reset Password'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setInfoMessage('');
+                setForgotStep(null);
+              }}
+              style={{ ...styles.toggleBtn, marginTop: '0.25rem', alignSelf: 'center' }}
+            >
+              Back to Sign In
+            </button>
+          </form>
+        ) : (
         <form onSubmit={handleSubmit} style={styles.form}>
           {isSignup && (
             <>
@@ -184,9 +297,29 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
               onChange={(e) => setPassword(e.target.value)}
               required
             />
+            {!isSignup && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.2rem' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setInfoMessage('');
+                    setForgotStep('request');
+                  }}
+                  style={{ ...styles.toggleBtn, fontSize: '0.8rem' }}
+                >
+                  Forgot Password?
+                </button>
+              </div>
+            )}
           </div>
 
           {error && <div style={styles.error}>{error}</div>}
+          {infoMessage && (
+            <div style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#6ee7b7', padding: '0.6rem', borderRadius: '6px', fontSize: '0.82rem' }}>
+              {infoMessage}
+            </div>
+          )}
 
           {slowLoadNotice && !error && (
             <div style={{
@@ -210,29 +343,9 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
             {loading ? 'Signing in...' : isSignup ? 'Create Account' : 'Sign In'}
           </button>
         </form>
+        )}
 
-        <div style={{ display: 'flex', alignItems: 'center', margin: '1.25rem 0', gap: '0.75rem' }}>
-          <div style={{ flex: 1, height: '1px', background: 'var(--glass-border)' }} />
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>OR</span>
-          <div style={{ flex: 1, height: '1px', background: 'var(--glass-border)' }} />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'center' }}>
-          {isSignup ? (
-            <SignUpButton mode="modal">
-              <button className="btn btn-secondary" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', height: '44px' }}>
-                <span>🔒 Continue with Clerk SSO</span>
-              </button>
-            </SignUpButton>
-          ) : (
-            <SignInButton mode="modal">
-              <button className="btn btn-secondary" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', height: '44px' }}>
-                <span>🔒 Sign in with Clerk SSO</span>
-              </button>
-            </SignInButton>
-          )}
-        </div>
-
+        {!forgotStep && (
         <div style={styles.footer}>
           <span style={styles.footerText}>
             {isSignup ? 'Already have an account?' : "Don't have an account?"}
@@ -240,6 +353,7 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
           <button
             onClick={() => {
               setError('');
+              setInfoMessage('');
               setIsSignup(!isSignup);
             }}
             style={styles.toggleBtn}
@@ -247,6 +361,7 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
             {isSignup ? 'Sign In' : 'Sign Up'}
           </button>
         </div>
+        )}
       </div>
     </div>
   );

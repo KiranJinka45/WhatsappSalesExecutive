@@ -1,16 +1,22 @@
+import hmac
 import logging
 import os
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from ..database import get_db
 from .. import models, schemas, security
+from ..queue import get_redis_client
 from ..rate_limiter import InMemoryRateLimiter
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"], responses={400: {"description": "Bad Request"}})
 login_limiter = InMemoryRateLimiter(requests_limit=5, window_seconds=60, name="login")
+forgot_limiter = InMemoryRateLimiter(requests_limit=3, window_seconds=60, name="forgot_password")
+reset_limiter = InMemoryRateLimiter(requests_limit=5, window_seconds=60, name="reset_password")
 
 @router.post("/signup", response_model=schemas.AuthResponse, status_code=status.HTTP_201_CREATED, responses={400: {"description": "Bad Request"}, 409: {"description": "Conflict"}})
 def signup(user_in: schemas.UserCreate, response: Response, db: Session = Depends(get_db)):
@@ -71,7 +77,7 @@ def login(
 ):
     db.is_admin = True
     try:
-        user = db.query(models.User).filter(models.User.email == form_data.username).first()
+        user = db.query(models.User).filter(func.lower(models.User.email) == form_data.username.strip().lower()).first()
     finally:
         db.is_admin = False
 
@@ -99,6 +105,64 @@ def logout(response: Response):
     cookie_samesite = "none" if security.settings.APP_ENV == "production" or os.getenv("RENDER") else "lax"
     response.delete_cookie("access_token", httponly=True, samesite=cookie_samesite, secure=True)
     return {"status": "success"}
+
+
+@router.post("/forgot-password")
+def forgot_password(
+    payload: schemas.ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+    limiter: None = Depends(forgot_limiter),
+):
+    """Generates a 10-minute 6-digit password reset code in Redis and logs it for admin/SMTP pickup."""
+    normalized_email = payload.email.strip().lower()
+    db.is_admin = True
+    try:
+        user = db.query(models.User).filter(func.lower(models.User.email) == normalized_email).first()
+    finally:
+        db.is_admin = False
+
+    if user:
+        code = f"{secrets.randbelow(900000) + 100000}"
+        r = get_redis_client()
+        r.set(f"pwd_reset:{normalized_email}", code, ex=600)
+        logger.info(f"[PASSWORD RESET] 6-digit verification code for {user.email}: {code} (valid 10m)")
+
+    return {
+        "status": "ok",
+        "message": "If an account exists for that email, a 6-digit reset code has been generated. Check your email or Render backend logs.",
+    }
+
+
+@router.post("/reset-password")
+def reset_password(
+    payload: schemas.ResetPasswordRequest,
+    db: Session = Depends(get_db),
+    limiter: None = Depends(reset_limiter),
+):
+    """Verifies the 6-digit Redis reset code and updates the user's password."""
+    normalized_email = payload.email.strip().lower()
+    r = get_redis_client()
+    redis_key = f"pwd_reset:{normalized_email}"
+    stored_code = r.get(redis_key)
+
+    if not stored_code or not hmac.compare_digest(str(stored_code), payload.code.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset code.",
+        )
+
+    db.is_admin = True
+    try:
+        user = db.query(models.User).filter(func.lower(models.User.email) == normalized_email).first()
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+        user.password_hash = security.get_password_hash(payload.new_password)
+        db.commit()
+    finally:
+        db.is_admin = False
+
+    r.delete(redis_key)
+    return {"status": "ok", "message": "Password updated successfully. You can now sign in."}
 
 @router.get("/me", response_model=schemas.UserOut, responses={401: {"description": "Unauthorized"}})
 def read_users_me(current_user: models.User = Depends(security.get_current_user)):
