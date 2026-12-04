@@ -172,13 +172,19 @@ def send_agent_message(
         }
     })
     
-    # Trigger real outbound BSP API payload dispatch
-    from ..bsp_service import send_whatsapp_message
-    send_whatsapp_res = send_whatsapp_message(conv.customer_phone, msg_in.content, org)
+    # Trigger real outbound multi-channel API payload dispatch
+    from ..services.channel_dispatcher import dispatch_channel_message
+    channel_name = getattr(conv, "channel", "whatsapp")
+    send_res = dispatch_channel_message(
+        org=org,
+        channel=channel_name,
+        recipient_id=conv.customer_phone,
+        text=msg_in.content
+    )
     
-    if send_whatsapp_res.get("status") == "failed":
+    if send_res.get("status") == "failed":
         new_msg.status = "failed"
-        new_msg.error_message = send_whatsapp_res.get("error")
+        new_msg.error_message = send_res.get("error")
         db.commit()
         
         # Broadcast updated failure status
@@ -234,7 +240,7 @@ def get_pending_approvals(
     """
     return db.query(models.ApprovalRequest).filter(
         models.ApprovalRequest.organization_id == org.id,
-        models.ApprovalRequest.status == "pending"
+        models.ApprovalRequest.status.in_(["pending", "WAITING_APPROVAL"])
     ).all()
 
 

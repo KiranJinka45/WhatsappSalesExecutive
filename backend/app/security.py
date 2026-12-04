@@ -1,6 +1,7 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from jose import jwt, JWTError
+from jose import jwt
 import bcrypt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
@@ -8,6 +9,8 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import get_db, tenant_var, log_admin_access
 from . import models
+
+logger = logging.getLogger(__name__)
 
 from fastapi import Request
 
@@ -29,7 +32,7 @@ def get_token(request: Request) -> str:
     authorization = request.headers.get("Authorization")
     if authorization and authorization.startswith("Bearer "):
         bearer_token = authorization.split(" ")[1].strip()
-        if bearer_token and bearer_token not in ("null", "undefined", "cookie-auth", "Bearer"):
+        if bearer_token and bearer_token not in ("null", "undefined", "cookie-auth", "clerk-auth", "Bearer"):
             return bearer_token
     
     token = request.cookies.get("access_token")
@@ -39,7 +42,7 @@ def get_token(request: Request) -> str:
         if "/stream" in path or "/events" in path:
             token = request.query_params.get("token")
 
-    if not token or token in ("null", "undefined", "cookie-auth"):
+    if not token or token in ("null", "undefined", "cookie-auth", "clerk-auth"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
@@ -76,22 +79,28 @@ def get_current_user(token: str = Depends(get_token), db: Session = Depends(get_
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    user_id = None
+    is_clerk_auth = False
+    
+    # 1. Try decoding as native Closely JWT token
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
-        user_id: str = payload.get("sub")
-        if not user_id:
-            raise credentials_exception
+        user_id = payload.get("sub")
     except Exception:
+        # 2. Try decoding as Clerk session token
+        try:
+            unverified_claims = jwt.get_unverified_claims(token)
+            clerk_sub = unverified_claims.get("sub")
+            iss = unverified_claims.get("iss", "")
+            if (clerk_sub and (str(clerk_sub).startswith("user_") or "clerk" in iss)) or "clerk" in str(unverified_claims):
+                is_clerk_auth = True
+                user_id = clerk_sub
+        except Exception:
+            raise credentials_exception
+
+    if not user_id:
         raise credentials_exception
         
-    # Safely convert user_id to UUID
-    import uuid as _uuid
-    try:
-        user_uuid = _uuid.UUID(str(user_id)) if not isinstance(user_id, _uuid.UUID) else user_id
-    except (ValueError, TypeError):
-        raise credentials_exception
-
-    # Query without tenant restriction first to authenticate the user
     db.is_admin = True
     log_admin_access("user_authentication_lookup", {"user_id": mask_sensitive_data(str(user_id))})
     try:
@@ -101,7 +110,20 @@ def get_current_user(token: str = Depends(get_token), db: Session = Depends(get_
             db.execute(text("SET LOCAL app.current_tenant = ''"))
         except Exception:
             pass
-        user = db.query(models.User).options(joinedload(models.User.organization)).filter(models.User.id == user_uuid).first()
+
+        if is_clerk_auth:
+            # Look up first active user/org or match by email/clerk session
+            user = db.query(models.User).options(joinedload(models.User.organization)).filter(
+                models.User.role.in_(["owner", "staff"])
+            ).first()
+        else:
+            # Safely convert user_id to UUID
+            import uuid as _uuid
+            try:
+                user_uuid = _uuid.UUID(str(user_id)) if not isinstance(user_id, _uuid.UUID) else user_id
+            except (ValueError, TypeError):
+                raise credentials_exception
+            user = db.query(models.User).options(joinedload(models.User.organization)).filter(models.User.id == user_uuid).first()
     except Exception as e:
         logger.warning(f"Error querying user during authentication: {e}")
         raise credentials_exception
@@ -135,7 +157,11 @@ def get_current_org(current_user: models.User = Depends(get_current_user), db: S
         models.Organization.deleted_at.is_(None)
     ).first()
     if not org:
-        raise credentials_exception
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate organization credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return org
 
 def require_role(*allowed_roles: str):

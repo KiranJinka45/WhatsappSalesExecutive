@@ -1,7 +1,7 @@
 import contextvars
 import logging
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import declarative_base, sessionmaker, Query
+from sqlalchemy.orm import declarative_base, sessionmaker
 from .config import settings
 
 logger = logging.getLogger(__name__)

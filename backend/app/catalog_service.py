@@ -171,22 +171,22 @@ def backfill_missing_image_embeddings(db_session_factory):
         pass
     try:
         # Find products that have image_urls but image_embedding is NULL or image_embedding_status is pending/failed
-        from sqlalchemy import and_, or_
         pending_products = db.query(models.Product).filter(
             models.Product.image_urls != None,
             models.Product.image_embedding_status.in_(["pending", "failed"])
         ).all()
         
         if pending_products:
-            logger.info(f"Backfill: Found {len(pending_products)} products with pending image embeddings. Starting sequential backfill worker...")
+            pending_product_ids = [str(prod.id) for prod in pending_products]
+            logger.info(f"Backfill: Found {len(pending_product_ids)} products with pending image embeddings. Starting sequential backfill worker...")
             import threading
             
             def sequential_backfill_worker():
-                for prod in pending_products:
+                for prod_id in pending_product_ids:
                     try:
-                        generate_product_embedding_task(db_session_factory, str(prod.id))
+                        generate_product_embedding_task(db_session_factory, prod_id)
                     except Exception as err:
-                        logger.error(f"Sequential backfill error for product {prod.id}: {err}")
+                        logger.error(f"Sequential backfill error for product {prod_id}: {err}")
             
             t = threading.Thread(target=sequential_backfill_worker, daemon=True)
             t.start()

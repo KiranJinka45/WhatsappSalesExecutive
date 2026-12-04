@@ -4,9 +4,29 @@
  */
 
 let sdkPromise = null;
+let initializedAppId = null;
+
+function isMissingOrMockMetaValue(value) {
+  return !value || typeof value !== 'string' || value.trim() === '' || value.startsWith('mock_');
+}
 
 export function loadMetaSdk(appId, apiVersion = 'v21.0') {
+  if (isMissingOrMockMetaValue(appId)) {
+    return Promise.reject(
+      new Error('Meta Embedded Signup is not configured on the backend (META_APP_ID is missing). You can connect directly using your Phone Number ID, WABA ID, and Permanent System User Access Token above.')
+    );
+  }
+
   if (window.FB) {
+    if (initializedAppId !== appId) {
+      window.FB.init({
+        appId,
+        autoLogAppEvents: true,
+        xfbml: true,
+        version: apiVersion
+      });
+      initializedAppId = appId;
+    }
     return Promise.resolve(window.FB);
   }
   if (sdkPromise) {
@@ -14,22 +34,41 @@ export function loadMetaSdk(appId, apiVersion = 'v21.0') {
   }
 
   sdkPromise = new Promise((resolve, reject) => {
-    window.fbAsyncInit = function () {
-      window.FB.init({
-        appId: appId || 'mock_app_id',
-        autoLogAppEvents: true,
-        xfbml: true,
-        version: apiVersion
-      });
-      resolve(window.FB);
+    const initSdk = () => {
+      try {
+        window.FB.init({
+          appId,
+          autoLogAppEvents: true,
+          xfbml: true,
+          version: apiVersion
+        });
+        initializedAppId = appId;
+        resolve(window.FB);
+      } catch (err) {
+        sdkPromise = null;
+        reject(err);
+      }
     };
+
+    window.fbAsyncInit = initSdk;
+
+    const existingScript = document.getElementById('facebook-jssdk');
+    if (existingScript) {
+      if (window.FB) {
+        initSdk();
+      }
+      return;
+    }
 
     const script = document.createElement('script');
     script.id = 'facebook-jssdk';
     script.src = 'https://connect.facebook.net/en_US/sdk.js';
     script.async = true;
     script.defer = true;
-    script.onerror = () => reject(new Error('Failed to load Meta JavaScript SDK'));
+    script.onerror = () => {
+      sdkPromise = null;
+      reject(new Error('Failed to load Meta JavaScript SDK'));
+    };
     document.body.appendChild(script);
   });
 
@@ -43,6 +82,12 @@ export async function launchEmbeddedSignup({ apiFetch, onStatusChange }) {
     throw new Error('Failed to retrieve Meta Embedded Signup configuration.');
   }
   const { app_id, config_id, api_version, session_nonce } = await configRes.json();
+
+  if (isMissingOrMockMetaValue(app_id) || isMissingOrMockMetaValue(config_id)) {
+    throw new Error(
+      'Meta Embedded Signup is not configured on this server (missing META_APP_ID / META_CONFIG_ID). Your Phone Number ID, WABA ID, and Permanent System User Token are configured manually above — no Embedded Signup popup is needed.'
+    );
+  }
 
   if (onStatusChange) onStatusChange('Initializing Meta Embedded Signup...');
 
@@ -77,52 +122,61 @@ export async function launchEmbeddedSignup({ apiFetch, onStatusChange }) {
 
   window.addEventListener('message', messageHandler);
 
-  // 4. Launch FB.login popup
+  // 4. Launch FB.login popup (Meta JS SDK forbids async functions as the callback)
   return new Promise((resolve, reject) => {
-    window.FB.login(
-      async (response) => {
-        window.removeEventListener('message', messageHandler);
+    try {
+      window.FB.login(
+        function (response) {
+          window.removeEventListener('message', messageHandler);
 
-        if (!response || !response.authResponse || !response.authResponse.code) {
-          return reject(new Error('Embedded Signup was cancelled or closed without authorization.'));
-        }
-
-        const authCode = response.authResponse.code;
-        if (onStatusChange) onStatusChange('Exchanging authorization code securely...');
-
-        try {
-          // 5. Submit authorization code and one-time session nonce to backend
-          const callbackRes = await apiFetch('/api/brand/whatsapp/embedded-signup-callback', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              code: authCode,
-              session_nonce: session_nonce,
-              waba_id_hint: wabaIdHint,
-              phone_number_id_hint: phoneNumberIdHint
-            })
-          });
-
-          const result = await callbackRes.json();
-          if (!callbackRes.ok) {
-            return reject(new Error(result.detail || result.message || 'Meta authorization code exchange failed.'));
+          if (!response || !response.authResponse || !response.authResponse.code) {
+            reject(new Error('Embedded Signup was cancelled or closed without authorization.'));
+            return;
           }
 
-          resolve(result);
-        } catch (err) {
-          reject(err);
+          const authCode = response.authResponse.code;
+          if (onStatusChange) onStatusChange('Exchanging authorization code securely...');
+
+          (async () => {
+            try {
+              // 5. Submit authorization code and one-time session nonce to backend
+              const callbackRes = await apiFetch('/api/brand/whatsapp/embedded-signup-callback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  code: authCode,
+                  session_nonce: session_nonce,
+                  waba_id_hint: wabaIdHint,
+                  phone_number_id_hint: phoneNumberIdHint
+                })
+              });
+
+              const result = await callbackRes.json();
+              if (!callbackRes.ok) {
+                reject(new Error(result.detail || result.message || 'Meta authorization code exchange failed.'));
+                return;
+              }
+
+              resolve(result);
+            } catch (err) {
+              reject(err);
+            }
+          })();
+        },
+        {
+          config_id: config_id,
+          response_type: 'code',
+          override_default_response_type: true,
+          extras: {
+            setup: {},
+            featureType: '',
+            sessionInfoVersion: '3'
+          }
         }
-      },
-      {
-        config_id: config_id,
-        response_type: 'code',
-        override_default_response_type: true,
-        extras: {
-          setup: {},
-          featureType: '',
-          sessionInfoVersion: '3'
-        }
-      }
-    );
+      );
+    } catch (err) {
+      window.removeEventListener('message', messageHandler);
+      reject(err);
+    }
   });
 }

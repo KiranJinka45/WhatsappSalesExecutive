@@ -10,7 +10,6 @@ from pydantic import BaseModel
 from ..database import get_db, tenant_var, SessionLocal
 from .. import models, ai_service, security
 from ..config import settings
-from ..queue import enqueue_message
 
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"], responses={400: {"description": "Bad Request"}})
 logger = logging.getLogger(__name__)
@@ -1255,7 +1254,7 @@ async def receive_whatsapp_message(
             message_text = "🎙️ [Voice Message]"
         elif msg_type == "image" and not message_text:
             message_text = "🖼️ [Image]"
-        msg_hash = hashlib.md5(message_text.encode("utf-8")).hexdigest()[:8] if message_text else "empty"
+        msg_hash = hashlib.sha256(message_text.encode("utf-8")).hexdigest()[:8] if message_text else "empty"
         message_id = body.get("message_id") or f"test_{customer_phone}_{msg_hash}_{int(time.time())}"
     else:
         logger.error("Unrecognized payload structure received. Rejecting non-Meta payload.")

@@ -1,6 +1,5 @@
 import logging
 import threading
-from typing import Optional
 from prometheus_client import Counter, Gauge, Histogram, REGISTRY, start_http_server, generate_latest
 from prometheus_fastapi_instrumentator import Instrumentator
 from fastapi import FastAPI

@@ -4,7 +4,7 @@ import { apiFetch, API_BASE_URL } from '../api';
 // Helper to parse plain text and render URLs as clickable anchor links
 const renderMessageContent = (text) => {
   if (!text) return "";
-  const urlRegex = /(https?:\/\/[^\s\)]+)/g;
+  const urlRegex = /(https?:\/\/[^\s)]+)/g;
   const parts = text.split(urlRegex);
   return parts.map((part, index) => {
     if (part.match(urlRegex)) {
@@ -95,13 +95,26 @@ export default function Conversations({ token, brandPhone, userEmail }) {
 
     // 2. Real-time SSE Connection
     let eventSource = null;
-    const connectSSE = () => {
+    const connectSSE = async () => {
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
         reconnectTimeoutRef.current = null;
       }
       setSseStatus('connecting');
-      const authToken = token || localStorage.getItem('closely_token');
+      let authToken = null;
+      if (typeof window !== 'undefined' && window.Clerk?.session) {
+        try {
+          authToken = await window.Clerk.session.getToken();
+        } catch {
+          // Ignore Clerk token retrieval errors and fall back
+        }
+      }
+      if (!authToken) {
+        const candidate = token || localStorage.getItem('closely_token');
+        if (candidate && !['null', 'undefined', 'cookie-auth', 'clerk-auth'].includes(candidate)) {
+          authToken = candidate;
+        }
+      }
       const url = `${API_BASE_URL || ''}/api/conversations/stream${authToken ? `?token=${encodeURIComponent(authToken)}` : ''}`;
       
       try {

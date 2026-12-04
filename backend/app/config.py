@@ -20,10 +20,10 @@ class Settings(BaseSettings):
     NVIDIA_API_KEY: Optional[str] = None
     
     # LLM Provider Models (Driven by environment variables with standard stable defaults)
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
     OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "google/gemini-flash-1.5")
+    OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct")
     NVIDIA_MODEL: str = os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
 
     # Supabase Configuration
@@ -64,6 +64,25 @@ class Settings(BaseSettings):
 
     # Production Monitoring & Alerting
     SENTRY_DSN: Optional[str] = None
+
+    # Cognee Knowledge & Semantic Graph Memory
+    COGNEE_API_KEY: Optional[str] = None
+    COGNEE_API_URL: str = "https://tenant-1bd7058a-afdb-4adc-ab83-e37eb184d975.aws.cognee.ai"
+    COGNEE_TENANT_ID: Optional[str] = "1bd7058a-afdb-4adc-ab83-e37eb184d975"
+    COGNEE_USER_ID: Optional[str] = "c929ad20-6dca-46f7-8269-c843892bfa1b"
+
+    # Clerk Enterprise Authentication
+    CLERK_SECRET_KEY: Optional[str] = None
+    CLERK_PUBLISHABLE_KEY: Optional[str] = None
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: Optional[str] = None
+    CLERK_FRONTEND_API_URL: Optional[str] = "https://next-tadpole-8179.clerk.accounts.dev"
+    CLERK_JWKS_URL: Optional[str] = "https://next-tadpole-8179.clerk.accounts.dev/.well-known/jwks.json"
+
+    # LangSmith / LangChain LLM Observability & Tracing
+    LANGCHAIN_TRACING_V2: bool = True
+    LANGCHAIN_API_KEY: Optional[str] = None
+    LANGCHAIN_PROJECT: str = "whatsapp-ai-sales-employee"
+    LANGCHAIN_ENDPOINT: str = "https://api.smith.langchain.com"
 
     model_config = ConfigDict(
         env_file=env_file_path,

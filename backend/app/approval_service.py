@@ -1,5 +1,4 @@
 import hashlib
-import json
 import logging
 import time
 from datetime import datetime, timezone
@@ -7,9 +6,7 @@ from typing import Optional, Dict, Any, Tuple, List
 from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy.sql import func
-from . import models, schemas
-from .bsp_service import send_whatsapp_message
+from . import models
 from .connection_manager import manager
 
 logger = logging.getLogger(__name__)

@@ -1,8 +1,8 @@
-﻿from typing import List, Dict, Any, Optional, Tuple
+﻿from typing import List, Dict, Optional, Tuple
 from uuid import UUID
 import logging
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, and_, text
+from sqlalchemy import or_, text
 from .schemas import ProductSearchCriteria, GroundedProductResult
 from .. import models
 from ..database import tenant_var

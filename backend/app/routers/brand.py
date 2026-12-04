@@ -481,7 +481,6 @@ def toggle_emergency_kill_switch(
     Audited with an immutable log record.
     """
     from datetime import datetime, timezone
-    from sqlalchemy.sql import func
     from ..connection_manager import manager
 
     policies = dict(org.policies or {})

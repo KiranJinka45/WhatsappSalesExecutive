@@ -4,10 +4,8 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 from uuid import UUID
 from sqlalchemy.orm import Session
-from sqlalchemy import text
 from . import models
 from .config import settings
-from .connection_manager import manager
 
 logger = logging.getLogger(__name__)
 

@@ -1,4 +1,22 @@
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://closely-backend.onrender.com';
+const resolveApiBaseUrl = () => {
+  if (typeof window !== 'undefined') {
+    const { hostname, port } = window.location;
+    // When served via Docker Nginx (port 3000) or a tunnel (loca.lt, ngrok, cloudflare),
+    // use same-origin relative URLs so Nginx proxies /api/ to the backend without CORS or mixed-content issues.
+    if (
+      port === '3000' ||
+      hostname.endsWith('.loca.lt') ||
+      hostname.endsWith('.ngrok-free.app') ||
+      hostname.endsWith('.ngrok.io') ||
+      hostname.endsWith('.trycloudflare.com')
+    ) {
+      return '';
+    }
+  }
+  return import.meta.env.VITE_API_BASE_URL || 'https://closely-backend.onrender.com';
+};
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 // Eager non-blocking background wake-up ping for Render cold-starts
 if (typeof window !== 'undefined') {
@@ -25,12 +43,25 @@ export async function apiFetch(path, options = {}) {
     }
   }
 
-  // Attach stored token as Authorization header (fallback for cross-site cookie blocks)
-  const token = localStorage.getItem('closely_token');
-  if (token && token !== 'null' && token !== 'undefined' && token !== 'cookie-auth' && token !== '[object Object]') {
-    if (!options.headers['Authorization'] && !options.headers['authorization']) {
-      options.headers['Authorization'] = `Bearer ${token}`;
+  // Attach Clerk session token or stored token as Authorization header
+  let bearerToken = null;
+  if (typeof window !== 'undefined' && window.Clerk?.session) {
+    try {
+      bearerToken = await window.Clerk.session.getToken();
+    } catch (e) {
+      console.warn("Could not retrieve Clerk session token:", e);
     }
+  }
+  
+  if (!bearerToken) {
+    const storedToken = localStorage.getItem('closely_token');
+    if (storedToken && storedToken !== 'null' && storedToken !== 'undefined' && storedToken !== 'cookie-auth' && storedToken !== '[object Object]') {
+      bearerToken = storedToken;
+    }
+  }
+
+  if (bearerToken && !options.headers['Authorization'] && !options.headers['authorization']) {
+    options.headers['Authorization'] = `Bearer ${bearerToken}`;
   }
   
   const res = await fetch(url, options);

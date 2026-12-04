@@ -1,7 +1,7 @@
 ﻿import json
 import logging
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Optional
 from pydantic import ValidationError
 from .schemas import IntentExtraction, ProductSearchCriteria, StructuredIntentType
 from .client import generate_content

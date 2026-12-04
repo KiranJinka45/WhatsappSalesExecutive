@@ -3,6 +3,8 @@ import json
 import logging
 from .client import generate_content
 from .policy_validator import validate_reply
+from .tracing import trace_agent_step
+from ..services.cognee_service import cognee_service
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,7 @@ def _mock_reply_fallback(customer_msg: str, catalog_context: List[Dict[str, Any]
     else:
         return f"{greeting_prefix}We have a gorgeous collection of silk sarees. What color or budget range are you looking for?"
 
+@trace_agent_step(name="ai_generate_sales_reply", run_type="chain")
 def generate_reply(
     customer_msg: str, 
     history: Optional[List[Dict[str, str]]] = None, 
@@ -45,7 +48,7 @@ def generate_reply(
     **kwargs
 ) -> str:
     """
-    Generates a reply grounded strictly in catalog and policy contexts.
+    Generates a reply grounded strictly in catalog, policy, and Cognee long-term customer memory contexts.
     Enforces short, natural human WhatsApp messaging and greets ONLY on the first message.
     """
     if history is None:
@@ -54,6 +57,18 @@ def generate_reply(
         catalog_context = kwargs.get("catalog_ctx") or []
     if policies_context is None:
         policies_context = kwargs.get("policies_ctx") or {}
+
+    customer_phone = kwargs.get("customer_phone") or kwargs.get("phone")
+    cognee_context_str = ""
+    if customer_phone:
+        try:
+            memories = cognee_service.search_memory(query=customer_msg, customer_phone=customer_phone, limit=2)
+            if memories:
+                cognee_context_str = "\nCUSTOMER PREFERENCES & MEMORY:\n" + "\n".join(
+                    [f"- {m.get('text') or m.get('content') or str(m)}" for m in memories]
+                )
+        except Exception as e:
+            logger.debug(f"Cognee memory retrieval skipped: {e}")
 
     # Check if this is the first AI message in the conversation thread
     previous_ai_msgs = [m for m in history if m.get("sender") == "ai"]
@@ -109,6 +124,7 @@ CRITICAL FORMAT & LENGTH RULES:
 - "Peach Chiffon Saree: ₹5499. View: https://example.com/peach.jpg"
 If a product has no Image URL listed in the CATALOG CONTEXT (or if the image link is empty/missing), do NOT print any image link, view text, or empty parentheses for it.
 {lang_instruction}
+{cognee_context_str}
 
 POLICIES CONTEXT:
 {policies_str}

@@ -2,7 +2,6 @@ import time
 import json
 import logging
 import signal
-import sys
 from uuid import UUID
 from .queue import (
     get_redis_client,
@@ -134,12 +133,22 @@ class Worker:
                     org_id = payload["org_id"]
                     conv_id = payload["conv_id"]
                     message_text = payload["message_text"]
+                    msg_type = payload.get("msg_type", "text")
+                    media_id = payload.get("media_id")
+                    mime_type = payload.get("mime_type")
                     retry_count = payload.get("retry_count", 0)
 
                     start_time = time.time()
                     try:
                         # Execute message processing synchronously
-                        process_message_async(org_id, conv_id, message_text)
+                        process_message_async(
+                            org_id,
+                            conv_id,
+                            message_text,
+                            msg_type=msg_type,
+                            media_id=media_id,
+                            mime_type=mime_type
+                        )
                         logger.info(f"Successfully processed inbound message task: {task}")
                         self.redis.lrem(REDIS_PROCESSING_KEY, 1, task)
                         duration = time.time() - start_time

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../api';
+import { SignInButton, SignUpButton, useUser } from '@clerk/react';
 
 export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLanding }) {
+  const { isSignedIn, user } = useUser();
   const [isSignup, setIsSignup] = useState(initialMode === 'signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -10,6 +12,12 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [slowLoadNotice, setSlowLoadNotice] = useState(false);
+
+  useEffect(() => {
+    if (isSignedIn && user) {
+      onLoginSuccess('clerk-auth');
+    }
+  }, [isSignedIn, user, onLoginSuccess]);
 
   useEffect(() => {
     setIsSignup(initialMode === 'signup');
@@ -202,6 +210,28 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
             {loading ? 'Signing in...' : isSignup ? 'Create Account' : 'Sign In'}
           </button>
         </form>
+
+        <div style={{ display: 'flex', alignItems: 'center', margin: '1.25rem 0', gap: '0.75rem' }}>
+          <div style={{ flex: 1, height: '1px', background: 'var(--glass-border)' }} />
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>OR</span>
+          <div style={{ flex: 1, height: '1px', background: 'var(--glass-border)' }} />
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          {isSignup ? (
+            <SignUpButton mode="modal">
+              <button className="btn btn-secondary" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', height: '44px' }}>
+                <span>🔒 Continue with Clerk SSO</span>
+              </button>
+            </SignUpButton>
+          ) : (
+            <SignInButton mode="modal">
+              <button className="btn btn-secondary" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', height: '44px' }}>
+                <span>🔒 Sign in with Clerk SSO</span>
+              </button>
+            </SignInButton>
+          )}
+        </div>
 
         <div style={styles.footer}>
           <span style={styles.footerText}>

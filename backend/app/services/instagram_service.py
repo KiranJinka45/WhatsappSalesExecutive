@@ -6,7 +6,7 @@ generic template product carousels.
 Provides both sync and async dispatch functions.
 """
 import logging
-from typing import Optional, List, Dict, Any
+from typing import List, Dict, Any
 import httpx
 from ..config import settings
 from ..security import decrypt_token

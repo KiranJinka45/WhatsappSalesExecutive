@@ -441,6 +441,11 @@ export default function Settings({ token }) {
                   {onboardingActionLoading ? 'Processing...' : '🚀 Launch Meta Signup'}
                 </button>
               </div>
+              {error && (
+                <div style={{ marginTop: '0.6rem', fontSize: '0.8rem', color: '#ff6b6b' }}>
+                  {error}
+                </div>
+              )}
             </div>
 
             {/* Verification Code Action Box */}

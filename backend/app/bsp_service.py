@@ -36,7 +36,7 @@ def send_whatsapp_message(
 
         # 0b. Pilot Operating Mode & Shadow Mode Guardrails
         operating_mode = policies.get("operating_mode", "SHADOW")
-        is_shadow = getattr(settings, "SHADOW_MODE", True) or policies.get("shadow_mode", True)
+        is_shadow = getattr(settings, "SHADOW_MODE", False) or policies.get("shadow_mode", False)
 
         if not from_approval:
             # Autonomous pipeline sending is suppressed in shadow mode OR human approval mode
@@ -173,7 +173,7 @@ def send_whatsapp_message(
                 elif err_code == 131009 or "131009" in err_text or "phone_number_id" in err_msg.lower():
                     formatted_error = f"Invalid Meta Phone Number ID '{phone_id}'. Please check your Phone Number ID in Meta Developer Dashboard."
                 elif err_code == 100 or "Invalid parameter" in err_msg or "131058" in err_text:
-                    formatted_error = f"Meta Cloud API: Real WhatsApp Business numbers require an incoming customer message to start a 24-hour conversation session."
+                    formatted_error = "Meta Cloud API: Real WhatsApp Business numbers require an incoming customer message to start a 24-hour conversation session."
                 elif err_msg:
                     formatted_error = f"{err_msg} (Meta Code: {err_code})"
             except Exception:
@@ -234,7 +234,18 @@ def download_meta_media(media_id: str, org: models.Organization) -> bytes:
     Downloads media file (audio/image) bytes from Meta Cloud API.
     """
     policies = org.policies or {}
-    token = policies.get("whatsapp_access_token") or getattr(settings, "WHATSAPP_ACCESS_TOKEN", None)
+    from .security import decrypt_token
+    raw_token = getattr(org, "whatsapp_access_token", None) or policies.get("whatsapp_access_token") or getattr(settings, "WHATSAPP_ACCESS_TOKEN", None)
+    token = None
+    if raw_token:
+        if str(raw_token).startswith("enc:"):
+            try:
+                token = decrypt_token(raw_token)
+            except Exception as e:
+                logger.warning(f"Error decrypting WhatsApp access token for media download: {e}")
+                token = raw_token
+        else:
+            token = str(raw_token).strip()
     
     # Standardize sandbox/mock check
     is_sandbox = any(test_p in str(org.whatsapp_number or "") for test_p in ["990000", "555157", "123456", "000000", "555"]) or not token

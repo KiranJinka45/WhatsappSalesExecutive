@@ -1,6 +1,7 @@
 import logging
 from typing import List, Optional
 from ..config import settings
+from .tracing import trace_agent_step
 from google import genai
 import groq
 import openai
@@ -87,6 +88,7 @@ class AIResponse:
         self.output_tokens = output_tokens
         self.estimated_cost = estimated_cost
 
+@trace_agent_step(name="llm_generate_content", run_type="llm")
 def generate_content(prompt: str, strategy: str = "fast") -> AIResponse:
     """
     Multi-LLM Fallback Generator.
@@ -109,11 +111,11 @@ def generate_content(prompt: str, strategy: str = "fast") -> AIResponse:
     elif strategy == "nvidia":
         providers_to_try = ["nvidia", "openrouter", "groq", "gemini", "openai"]
     elif strategy == "fast":
-        providers_to_try = ["groq", "gemini", "openai", "openrouter", "nvidia"]
+        providers_to_try = ["gemini", "groq", "openai", "openrouter", "nvidia"]
     elif strategy == "smart":
         providers_to_try = ["gemini", "openai", "groq", "openrouter", "nvidia"]
     else:
-        providers_to_try = ["groq", "gemini", "openai", "openrouter", "nvidia"]
+        providers_to_try = ["gemini", "groq", "openai", "openrouter", "nvidia"]
 
     for provider in providers_to_try:
         if provider == "groq":
@@ -362,7 +364,7 @@ def transcribe_audio(audio_bytes: bytes, mime_type: str = "audio/ogg") -> str:
                 from google.genai import types
                 part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
                 res = gemini_client.models.generate_content(
-                    model="models/gemini-2.0-flash",
+                    model=settings.GEMINI_MODEL,
                     contents=[
                         part,
                         "Please transcribe this voice message precisely into text. Output only the transcript, nothing else. If it is in Romanized Telugu or Hinglish, write exactly what they said in Romanized English script. If in native script, write in native script."

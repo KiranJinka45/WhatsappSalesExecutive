@@ -20,14 +20,23 @@ def get_redis_client() -> redis.Redis:
     """
     return redis.from_url(settings.REDIS_URL, decode_responses=True)
 
-def enqueue_message(org_id: str, conv_id: str, message_text: str):
+from typing import Optional
+
+def enqueue_message(
+    org_id: str,
+    conv_id: str,
+    message_text: str,
+    msg_type: str = "text",
+    media_id: Optional[str] = None,
+    mime_type: Optional[str] = None
+):
     """
     Enqueues message processing metadata into the primary Redis queue.
     Falls back to direct background thread execution if Redis is unavailable.
     """
     if settings.TESTING:
         from .routers.webhooks import process_message_async
-        process_message_async(org_id, conv_id, message_text)
+        process_message_async(org_id, conv_id, message_text, msg_type=msg_type, media_id=media_id, mime_type=mime_type)
         return
 
     try:
@@ -36,6 +45,9 @@ def enqueue_message(org_id: str, conv_id: str, message_text: str):
             "org_id": str(org_id),
             "conv_id": str(conv_id),
             "message_text": message_text,
+            "msg_type": msg_type,
+            "media_id": media_id,
+            "mime_type": mime_type,
             "retry_count": 0,
             "timestamp": time.time()
         }
@@ -45,7 +57,12 @@ def enqueue_message(org_id: str, conv_id: str, message_text: str):
         logger.warning(f"Redis queue dispatch failed ({e}). Falling back to direct background thread processing.")
         from .routers.webhooks import process_message_async
         import threading
-        t = threading.Thread(target=process_message_async, args=(org_id, conv_id, message_text), daemon=True)
+        t = threading.Thread(
+            target=process_message_async,
+            args=(org_id, conv_id, message_text),
+            kwargs={"msg_type": msg_type, "media_id": media_id, "mime_type": mime_type},
+            daemon=True
+        )
         t.start()
 
 def enqueue_outbox_dispatch(outbox_id: str):

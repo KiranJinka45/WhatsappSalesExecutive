@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from ..database import get_db
-from .. import models, schemas, security
+from .. import models, security
 
 logger = logging.getLogger(__name__)
 

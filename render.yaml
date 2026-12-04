@@ -17,6 +17,12 @@ services:
         value: 3.11.9
       - key: APP_ENV
         value: production
+      - key: SHADOW_MODE
+        value: "false"
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
       - key: REDIS_URL
         fromService:
           type: redis
@@ -33,7 +39,7 @@ services:
       - key: WHATSAPP_VERIFY_TOKEN
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-3.8-flash
+        value: gemini-flash-lite-latest
       - key: GROQ_MODEL
         value: openai/gpt-oss-20b
       - key: GEMINI_API_KEY

@@ -358,8 +358,9 @@ allowed_origins = [
 ]
 
 # Append additional origins from CORS_ORIGINS env var (comma-separated)
-if getattr(settings, "CORS_ORIGINS", None):
-    for origin in settings.CORS_ORIGINS.split(","):
+cors_env = getattr(settings, "CORS_ORIGINS", None)
+if cors_env and isinstance(cors_env, str):
+    for origin in cors_env.split(","):
         origin = origin.strip()
         if origin and origin not in allowed_origins:
             allowed_origins.append(origin)
@@ -369,7 +370,7 @@ logger.info(f"CORS allowed_origins: {allowed_origins}")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_origin_regex=r"https://.*\.onrender\.com",
+    allow_origin_regex=r"https://.*\.(onrender\.com|loca\.lt|ngrok-free\.app|ngrok\.io|trycloudflare\.com)",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -381,7 +382,7 @@ def _add_cors_headers(response: Response, request: Request):
     origin = request.headers.get("origin")
     if origin:
         import re
-        if origin in allowed_origins or re.match(r"https://.*\.onrender\.com", origin):
+        if origin in allowed_origins or re.match(r"https://.*\.(onrender\.com|loca\.lt|ngrok-free\.app|ngrok\.io|trycloudflare\.com)", origin):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Credentials"] = "true"
     return response
@@ -465,7 +466,6 @@ app.include_router(health.router)
 app.include_router(analytics.router)
 
 from fastapi.staticfiles import StaticFiles
-import os
 os.makedirs("static/uploads", exist_ok=True)
 app.mount("/static/uploads", StaticFiles(directory="static/uploads"), name="uploads")
 
@@ -478,5 +478,5 @@ def read_root():
     }
 
 @app.get("/health")
-def health():
+def gateway_health():
     return {"status": "ok", "app": "Closely AI API Gateway"}

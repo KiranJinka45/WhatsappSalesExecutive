@@ -1,13 +1,16 @@
+import logging
 import os
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from ..database import get_db
 from .. import models, schemas, security
+from ..rate_limiter import InMemoryRateLimiter
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"], responses={400: {"description": "Bad Request"}})
-
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+login_limiter = InMemoryRateLimiter(requests_limit=5, window_seconds=60, name="login")
 
 @router.post("/signup", response_model=schemas.AuthResponse, status_code=status.HTTP_201_CREATED, responses={400: {"description": "Bad Request"}, 409: {"description": "Conflict"}})
 def signup(user_in: schemas.UserCreate, response: Response, db: Session = Depends(get_db)):
@@ -58,10 +61,6 @@ def signup(user_in: schemas.UserCreate, response: Response, db: Session = Depend
         }
     finally:
         db.is_admin = False
-
-from ..rate_limiter import InMemoryRateLimiter
-
-login_limiter = InMemoryRateLimiter(requests_limit=5, window_seconds=60, name="login")
 
 @router.post("/login", response_model=schemas.LoginResponse, responses={401: {"description": "Unauthorized"}})
 def login(

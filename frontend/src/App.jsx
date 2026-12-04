@@ -1,5 +1,6 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { apiFetch } from './api';
+import { UserButton, useClerk, useUser } from '@clerk/react';
 
 // Lazily load components to minimize initial JS bundle size and speed up page load (Vite automatic code-splitting)
 const Landing = lazy(() => import('./components/Landing'));
@@ -22,6 +23,8 @@ const LazyShimmer = () => (
 );
 
 export default function App() {
+  const { isSignedIn: isClerkSignedIn, user: clerkUser } = useUser();
+  const clerk = useClerk();
   const [token, setToken] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -32,6 +35,16 @@ export default function App() {
   const [isPublicCatalog, setIsPublicCatalog] = useState(false);
   const [tenantSlug, setTenantSlug] = useState('');
   const [currentUserEmail, setCurrentUserEmail] = useState('');
+
+  useEffect(() => {
+    if (isClerkSignedIn && clerkUser) {
+      setIsAuthenticated(true);
+      setCurrentUserEmail(clerkUser.primaryEmailAddress?.emailAddress || clerkUser.username || '');
+      setToken('clerk-auth');
+      fetchBrandProfile();
+      setCheckingAuth(false);
+    }
+  }, [isClerkSignedIn, clerkUser]);
 
   useEffect(() => {
     const handleSessionExpired = () => {
@@ -68,17 +81,21 @@ export default function App() {
         setToken(localStorage.getItem('closely_token') || 'cookie-auth');
         await fetchBrandProfile();
       } else {
+        if (!isClerkSignedIn) {
+          localStorage.removeItem('closely_token');
+          setIsAuthenticated(false);
+          setToken(null);
+          setBrandPhone(null);
+        }
+      }
+    } catch (err) {
+      console.error("Auth check failed:", err);
+      if (!isClerkSignedIn) {
         localStorage.removeItem('closely_token');
         setIsAuthenticated(false);
         setToken(null);
         setBrandPhone(null);
       }
-    } catch (err) {
-      console.error("Auth check failed:", err);
-      localStorage.removeItem('closely_token');
-      setIsAuthenticated(false);
-      setToken(null);
-      setBrandPhone(null);
     } finally {
       setCheckingAuth(false);
     }
@@ -99,6 +116,9 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
+      if (clerk?.signOut) {
+        await clerk.signOut();
+      }
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch (err) {
       console.error("Logout request failed:", err);
@@ -217,9 +237,12 @@ export default function App() {
           </button>
         </nav>
 
-        <button className="btn btn-secondary" style={styles.logoutBtn} onClick={handleLogout}>
-          Sign Out
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          {isClerkSignedIn && <UserButton showName />}
+          <button className="btn btn-secondary" style={styles.logoutBtn} onClick={handleLogout}>
+            Sign Out
+          </button>
+        </div>
       </header>
 
       {/* Dynamic Tab Body Render with Lazy Loading & Suspense Shimmer Fallback */}

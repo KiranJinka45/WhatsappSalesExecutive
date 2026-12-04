@@ -43,7 +43,7 @@ export default function Onboarding({ initialBrandName, onOnboardingComplete }) {
       return;
     }
     
-    let cleanPhone = whatsappNumber.replace(/[\s\-\(\)]+/g, '');
+    let cleanPhone = whatsappNumber.replace(/[\s\-()]+/g, '');
     if (/^[6-9]\d{9}$/.test(cleanPhone)) {
       cleanPhone = '+91' + cleanPhone;
       setWhatsappNumber(cleanPhone);
