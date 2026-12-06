@@ -344,7 +344,10 @@ export default function Conversations({ token, brandPhone, userEmail }) {
     }
   };
 
+  const [feedbackNotice, setFeedbackNotice] = useState('');
+
   const submitFeedback = async (messageId, sku, rating, reason = null) => {
+    setFeedbackNotice('');
     try {
       const res = await apiFetch('/api/conversations/feedback', {
         method: 'POST',
@@ -359,10 +362,14 @@ export default function Conversations({ token, brandPhone, userEmail }) {
         })
       });
       if (res.ok) {
-        alert("Feedback submitted successfully!");
+        setFeedbackNotice('✅ Feedback recorded.');
+        setTimeout(() => setFeedbackNotice(''), 3000);
+      } else {
+        setFeedbackNotice('⚠️ Could not submit feedback.');
       }
     } catch (err) {
       console.error("Error submitting recommendation feedback:", err);
+      setFeedbackNotice('⚠️ Network error submitting feedback.');
     }
   };
 
@@ -399,7 +406,7 @@ export default function Conversations({ token, brandPhone, userEmail }) {
   };
 
   return (
-    <div style={styles.container}>
+    <div className="conversations-shell" style={styles.container}>
       {/* 1. Left Sidebar: Conversation List */}
       <div className="glass-panel" style={styles.inboxSidebar}>
         <div style={styles.sidebarHeader}>
@@ -497,7 +504,13 @@ export default function Conversations({ token, brandPhone, userEmail }) {
                 <h2>{chatDetail.customer_name || chatDetail.customer_phone}</h2>
                 <small style={{ color: 'var(--text-secondary)' }}>{chatDetail.customer_phone}</small>
               </div>
-              <button
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {feedbackNotice && (
+                  <span style={{ fontSize: '0.78rem', padding: '0.25rem 0.6rem', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.14)', color: '#6ee7b7' }}>
+                    {feedbackNotice}
+                  </span>
+                )}
+                <button
                 className="btn btn-secondary"
                 style={{
                   color: (chatDetail.status === 'AI_ACTIVE' || chatDetail.status === 'WAITING_APPROVAL') ? 'var(--accent-secondary)' : 'var(--accent-primary)',
@@ -507,6 +520,7 @@ export default function Conversations({ token, brandPhone, userEmail }) {
               >
                 {(chatDetail.status === 'AI_ACTIVE' || chatDetail.status === 'WAITING_APPROVAL') ? '⚡ AI Responding (Pause)' : '👤 Owner Responding (Resume)'}
               </button>
+              </div>
             </div>
 
             {chatDetail.messages && chatDetail.messages.length > 0 && (

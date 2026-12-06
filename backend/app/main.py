@@ -276,6 +276,16 @@ async def lifespan(app: FastAPI):
                         logger.info("Auto-repair: Adding 'channel' to messages...")
                         conn.execute(text("ALTER TABLE messages ADD COLUMN channel VARCHAR(20) DEFAULT 'whatsapp'"))
 
+                if 'users' in inspector.get_table_names():
+                    user_columns = [c['name'] for c in inspector.get_columns('users')]
+                    if 'email_verified' not in user_columns:
+                        logger.info("Auto-repair: Adding 'email_verified' to users...")
+                        conn.execute(text("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT TRUE"))
+                        conn.execute(text("ALTER TABLE users ALTER COLUMN email_verified SET DEFAULT FALSE"))
+                    if 'email_verified_at' not in user_columns:
+                        logger.info("Auto-repair: Adding 'email_verified_at' to users...")
+                        conn.execute(text("ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMP WITH TIME ZONE"))
+
                 # Check if whatsapp_onboarding_audit_logs table exists
                 if 'whatsapp_onboarding_audit_logs' not in inspector.get_table_names():
                     logger.info("Auto-repair: Creating missing 'whatsapp_onboarding_audit_logs' table...")

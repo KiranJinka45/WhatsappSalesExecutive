@@ -1,16 +1,18 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 from ..database import get_db, engine
-from .. import models, security
+from .. import models, schemas, security
 from ..config import settings
+from ..rate_limiter import InMemoryRateLimiter
 import redis
 import logging
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/health", tags=["health"])
+client_error_limiter = InMemoryRateLimiter(requests_limit=30, window_seconds=60, name="client_error")
 
 
 @router.get("/liveness")
@@ -151,3 +153,32 @@ def health_metrics(
         "human_takeover_rate": human_takeover_rate,
         "ai_containment_rate": ai_containment_rate,
     }
+
+
+@router.post("/client-error", status_code=status.HTTP_202_ACCEPTED)
+def report_client_error(
+    payload: schemas.ClientErrorIn,
+    request: Request,
+    limiter: None = Depends(client_error_limiter),
+):
+    """Captures frontend runtime errors for structured server logs and optional Sentry forwarding."""
+    safe_msg = payload.message.replace("\n", " ").replace("\r", " ")[:500]
+    safe_url = (payload.url or "")[:200]
+    logger.error(f"[CLIENT_ERROR] url={safe_url} msg={safe_msg}")
+
+    if settings.SENTRY_DSN:
+        try:
+            import sentry_sdk
+            with sentry_sdk.push_scope() as scope:
+                scope.set_tag("source", "frontend")
+                if safe_url:
+                    scope.set_extra("url", safe_url)
+                if payload.component_stack:
+                    scope.set_extra("component_stack", payload.component_stack[:1500])
+                if payload.stack:
+                    scope.set_extra("stack", payload.stack[:2000])
+                sentry_sdk.capture_message(f"Frontend Error: {safe_msg}", level="error")
+        except Exception as sentry_err:
+            logger.debug(f"Sentry capture skipped for client error: {sentry_err}")
+
+    return {"status": "accepted"}

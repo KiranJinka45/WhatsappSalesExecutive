@@ -3,7 +3,7 @@ import { apiFetch } from '../api';
 import { launchEmbeddedSignup } from '../utils/metaEmbeddedSignup';
 import InstagramSettingsCard from './InstagramSettingsCard';
 
-export default function Settings({ token }) {
+export default function Settings({ token, onAccountDeleted }) {
   const [name, setName] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [address, setAddress] = useState('');
@@ -33,6 +33,13 @@ export default function Settings({ token }) {
   // WhatsApp Official Number Onboarding State
   const [onboardingStatus, setOnboardingStatus] = useState(null);
   const [verificationMethod, setVerificationMethod] = useState('SMS');
+
+  // Danger Zone — Account Deletion Modal State
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
   const [onboardingActionLoading, setOnboardingActionLoading] = useState(false);
   const [onboardingMessage, setOnboardingMessage] = useState('');
@@ -244,12 +251,28 @@ export default function Settings({ token }) {
     e.preventDefault();
     setSuccess('');
     setError('');
-    setLoading(true);
+
+    if (!name.trim() || name.trim().length < 2) {
+      setError('Brand name must be at least 2 characters.');
+      return;
+    }
+    if (upiVpa.trim() && !/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(upiVpa.trim())) {
+      setError('Please enter a valid UPI ID (e.g., merchant@ptyes or store@okicici).');
+      return;
+    }
 
     const parsedAdminPhones = adminPhonesText
       .split(/[\n,]+/)
       .map((p) => p.trim())
       .filter(Boolean);
+
+    const invalidPhone = parsedAdminPhones.find((p) => !/^\+?[1-9]\d{7,14}$/.test(p));
+    if (invalidPhone) {
+      setError(`Invalid admin WhatsApp number "${invalidPhone}". Use E.164 format (e.g., +919876543210).`);
+      return;
+    }
+
+    setLoading(true);
 
     const payload = {
       name,
@@ -295,9 +318,43 @@ export default function Settings({ token }) {
     }
   };
 
+  const handleDeleteAccount = async (e) => {
+    e.preventDefault();
+    setDeleteError('');
+    if (deleteConfirmText.trim() !== 'DELETE') {
+      setDeleteError('Please type DELETE in all caps to confirm account deletion.');
+      return;
+    }
+    setDeleteLoading(true);
+    try {
+      const res = await apiFetch('/api/auth/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          confirmation: deleteConfirmText.trim(),
+          password: deletePassword || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Could not delete account.');
+      }
+      setShowDeleteModal(false);
+      if (onAccountDeleted) {
+        onAccountDeleted();
+      } else {
+        window.location.href = '/';
+      }
+    } catch (err) {
+      setDeleteError(err.message);
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
   return (
     <div style={styles.container}>
-      <div className="glass-panel animate-fade-in" style={styles.card}>
+      <div className="glass-panel animate-fade-in settings-card" style={styles.card}>
         <div style={styles.header}>
           <h2>WhatsApp Business & Meta API Integration</h2>
           <p style={styles.subtitle}>Connect your official Meta WhatsApp Business Cloud API or Wasender Gateway credentials and train your AI knowledge base.</p>
@@ -306,7 +363,7 @@ export default function Settings({ token }) {
         <form onSubmit={handleUpdateProfile} style={styles.form}>
           <div style={styles.sectionTitle}>1. Meta WhatsApp Cloud API Integration</div>
           
-          <div style={styles.formRow}>
+          <div className="responsive-form-row" style={styles.formRow}>
             <div style={styles.inputGroup}>
               <label style={styles.label}>WhatsApp Business Phone Number</label>
               <input 
@@ -330,7 +387,7 @@ export default function Settings({ token }) {
             </div>
           </div>
 
-          <div style={styles.formRow}>
+          <div className="responsive-form-row" style={styles.formRow}>
             <div style={styles.inputGroup}>
               <label style={styles.label}>WhatsApp Business Account ID (WABA ID)</label>
               <input 
@@ -771,7 +828,77 @@ export default function Settings({ token }) {
             {loading ? 'Saving...' : '💾 Save & Apply Operating Mode & Policies'}
           </button>
         </form>
+
+        {/* Danger Zone: Self-Serve Account Deletion */}
+        <div style={{ marginTop: '2.25rem', padding: '1.25rem', borderRadius: '10px', border: '1px solid rgba(239, 68, 68, 0.35)', background: 'rgba(239, 68, 68, 0.06)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontWeight: '700', fontSize: '0.95rem', color: '#f87171' }}>
+                ⚠️ Danger Zone — Delete Account
+              </div>
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '0.25rem', maxWidth: '560px' }}>
+                Permanently remove your user login, disconnect WhatsApp/Instagram API tokens, and deactivate your workspace data. This cannot be undone.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => {
+                setDeleteConfirmText('');
+                setDeletePassword('');
+                setDeleteError('');
+                setShowDeleteModal(true);
+              }}
+              style={{ whiteSpace: 'nowrap' }}
+            >
+              🗑️ Delete Account
+            </button>
+          </div>
+        </div>
       </div>
+
+      {showDeleteModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', zIndex: 1000 }}>
+          <div className="glass-panel" style={{ maxWidth: '440px', width: '100%', padding: '1.75rem', borderRadius: '14px', border: '1px solid rgba(239, 68, 68, 0.45)', background: '#0f172a' }}>
+            <h3 style={{ margin: '0 0 0.5rem', color: '#f87171' }}>Confirm Account Deletion</h3>
+            <p style={{ margin: '0 0 1.25rem', fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              This will permanently delete your account and disconnect active Meta channels. Type <strong>DELETE</strong> below to confirm.
+            </p>
+            <form onSubmit={handleDeleteAccount} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div style={styles.inputGroup}>
+                <label style={styles.label}>Type DELETE to confirm</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="DELETE"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  required
+                />
+              </div>
+              <div style={styles.inputGroup}>
+                <label style={styles.label}>Current Password (required for email/password accounts)</label>
+                <input
+                  type="password"
+                  className="form-input"
+                  placeholder="Enter your password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                />
+              </div>
+              {deleteError && <div style={styles.error}>{deleteError}</div>}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.25rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowDeleteModal(false)} disabled={deleteLoading}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-danger" disabled={deleteLoading || deleteConfirmText.trim() !== 'DELETE'}>
+                  {deleteLoading ? 'Deleting...' : 'Permanently Delete'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

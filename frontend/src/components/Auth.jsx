@@ -1,11 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../api';
 import { useUser } from '@clerk/react';
+import { trackEvent } from '../utils/analytics';
 
-export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLanding }) {
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLanding, onNavigateLegal }) {
   const { isSignedIn, user } = useUser();
   const [isSignup, setIsSignup] = useState(initialMode === 'signup');
   const [forgotStep, setForgotStep] = useState(null); // null | 'request' | 'reset'
+  const [verifyStep, setVerifyStep] = useState(false);
+  const [verifyCode, setVerifyCode] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [resetCode, setResetCode] = useState('');
@@ -41,9 +46,38 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
     return () => clearTimeout(timer);
   }, [loading]);
 
+  const validateAuthFields = () => {
+    const trimmedEmail = email.trim();
+    if (!EMAIL_RE.test(trimmedEmail)) {
+      return 'Please enter a valid business email address.';
+    }
+    if (isSignup) {
+      if (name.trim().length < 2) {
+        return 'Please enter your full name (at least 2 characters).';
+      }
+      if (orgName.trim().length < 2) {
+        return 'Please enter your brand or store name (at least 2 characters).';
+      }
+      if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+        return 'Password must be at least 8 characters and include both letters and numbers.';
+      }
+    } else if (!password) {
+      return 'Please enter your password.';
+    }
+    return null;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfoMessage('');
+
+    const validationError = validateAuthFields();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -72,6 +106,7 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
             if (data.access_token) {
               localStorage.setItem('closely_token', data.access_token);
             }
+            trackEvent('login_completed', { method: 'signup_fallback' });
             onLoginSuccess();
             return;
           } else {
@@ -88,6 +123,12 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
         const data = await signupResponse.json();
         if (data.access_token) {
           localStorage.setItem('closely_token', data.access_token);
+        }
+        trackEvent('signup_completed', { email_verified: Boolean(data.user?.email_verified) });
+        if (data.user && data.user.email_verified === false) {
+          setInfoMessage(`We sent a 6-digit verification code to ${email.trim()}. Enter it below or verify later from your dashboard.`);
+          setVerifyStep(true);
+          return;
         }
         onLoginSuccess();
       } else {
@@ -111,8 +152,51 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
         if (data.access_token) {
           localStorage.setItem('closely_token', data.access_token);
         }
+        trackEvent('login_completed', { method: 'password' });
         onLoginSuccess();
       }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyEmailSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
+    if (!/^\d{6}$/.test(verifyCode.trim())) {
+      setError('Please enter the 6-digit numeric verification code.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiFetch('/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: verifyCode.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Verification failed.');
+      trackEvent('email_verified');
+      onLoginSuccess();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setError('');
+    setInfoMessage('');
+    setLoading(true);
+    try {
+      const res = await apiFetch('/api/auth/resend-verification', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Could not resend verification code.');
+      setInfoMessage(data.message || 'Verification code sent.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -180,7 +264,51 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
           <p style={styles.subtitle}>Your Autonomous AI Sales Employee</p>
         </div>
 
-        {forgotStep ? (
+        {verifyStep ? (
+          <form onSubmit={handleVerifyEmailSubmit} style={styles.form}>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>6-Digit Email Verification Code</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="123456"
+                maxLength={6}
+                value={verifyCode}
+                onChange={(e) => setVerifyCode(e.target.value)}
+                required
+              />
+            </div>
+
+            {error && <div style={styles.error}>{error}</div>}
+            {infoMessage && (
+              <div style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#6ee7b7', padding: '0.6rem', borderRadius: '6px', fontSize: '0.82rem' }}>
+                {infoMessage}
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-primary" style={styles.button} disabled={loading}>
+              {loading ? 'Verifying...' : 'Verify Email & Continue'}
+            </button>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                disabled={loading}
+                style={{ ...styles.toggleBtn, fontSize: '0.82rem' }}
+              >
+                Resend Code
+              </button>
+              <button
+                type="button"
+                onClick={() => onLoginSuccess()}
+                style={{ ...styles.toggleBtn, fontSize: '0.82rem', color: 'var(--text-secondary)' }}
+              >
+                Skip for now &rarr;
+              </button>
+            </div>
+          </form>
+        ) : forgotStep ? (
           <form onSubmit={handleForgotSubmit} style={styles.form}>
             <div style={styles.inputGroup}>
               <label style={styles.label}>Email Address</label>
@@ -342,10 +470,23 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
           <button type="submit" className="btn btn-primary" style={styles.button} disabled={loading}>
             {loading ? 'Signing in...' : isSignup ? 'Create Account' : 'Sign In'}
           </button>
+
+          {isSignup && onNavigateLegal && (
+            <p style={{ margin: '0.35rem 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)', textAlign: 'center', lineHeight: 1.5 }}>
+              By creating an account, you agree to our{' '}
+              <button type="button" onClick={() => onNavigateLegal('terms')} style={{ ...styles.toggleBtn, fontSize: '0.75rem', padding: 0 }}>
+                Terms of Service
+              </button>{' '}
+              and{' '}
+              <button type="button" onClick={() => onNavigateLegal('privacy')} style={{ ...styles.toggleBtn, fontSize: '0.75rem', padding: 0 }}>
+                Privacy Policy
+              </button>.
+            </p>
+          )}
         </form>
         )}
 
-        {!forgotStep && (
+        {!forgotStep && !verifyStep && (
         <div style={styles.footer}>
           <span style={styles.footerText}>
             {isSignup ? 'Already have an account?' : "Don't have an account?"}

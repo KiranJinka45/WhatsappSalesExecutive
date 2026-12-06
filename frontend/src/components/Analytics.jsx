@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../api';
 
-export default function Analytics({ token }) {
+export default function Analytics({ token, onNavigateTab }) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [stats, setStats] = useState({
     conversationsCount: 0,
     aiContainmentRate: 100,
@@ -26,29 +28,57 @@ export default function Analytics({ token }) {
   }, []);
 
   const fetchStats = async () => {
+    setLoading(true);
+    setError('');
     try {
       const res = await apiFetch('/api/analytics/dashboard');
-      if (res.ok) {
-        const data = await res.json();
-        setStats(prev => ({
-          ...prev,
-          conversationsCount: data.total_conversations,
-          aiContainmentRate: Math.round(data.ai_containment_rate),
-          humanTakeovers: data.human_takeover_count,
-          hoursSaved: parseFloat(((data.total_conversations * 15) / 60).toFixed(1)), // Assumes avg 15 mins saved per conversation instead of 2 mins
-          revenueInfluenced: data.revenue_influenced,
-          ordersStarted: data.orders_started,
-          ordersCompleted: data.orders_completed,
-          topProducts: data.top_products || []
-        }));
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Failed to load analytics (${res.status})`);
       }
+      const data = await res.json();
+      setStats(prev => ({
+        ...prev,
+        conversationsCount: data.total_conversations,
+        aiContainmentRate: Math.round(data.ai_containment_rate),
+        humanTakeovers: data.human_takeover_count,
+        hoursSaved: parseFloat(((data.total_conversations * 15) / 60).toFixed(1)), // Assumes avg 15 mins saved per conversation instead of 2 mins
+        revenueInfluenced: data.revenue_influenced,
+        ordersStarted: data.orders_started,
+        ordersCompleted: data.orders_completed,
+        topProducts: data.top_products || []
+      }));
     } catch (err) {
       console.error("Error fetching stats:", err);
+      setError(err.message || 'Could not load analytics data. Please try again.');
+    } finally {
+      setLoading(false);
     }
   };
 
+  if (loading) {
+    return (
+      <div style={styles.container}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', paddingTop: '1rem' }}>
+          <div style={{ height: '32px', width: '240px', background: 'rgba(255,255,255,0.06)', borderRadius: '6px', animation: 'pulse 1.5s infinite ease-in-out' }} />
+          <div className="analytics-grid" style={styles.metricsGrid}>
+            {[1, 2, 3].map((k) => (
+              <div key={k} className="glass-card" style={{ ...styles.metricCard, height: '130px', animation: 'pulse 1.5s infinite ease-in-out' }} />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={styles.container}>
+      {error && (
+        <div style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.4)', color: '#fca5a5', padding: '0.85rem 1rem', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+          <span>⚠️ {error}</span>
+          <button type="button" className="btn btn-secondary" onClick={fetchStats}>Retry</button>
+        </div>
+      )}
       {/* SECTION 1: BUSINESS PERFORMANCE */}
       <div style={styles.sectionHeader}>
         <h2>📈 Business Performance</h2>
@@ -143,21 +173,32 @@ export default function Analytics({ token }) {
       </div>
 
       {/* Conversion details list */}
-      <div style={styles.detailsSection}>
+      <div className="analytics-details" style={styles.detailsSection}>
         <div className="glass-panel" style={styles.detailCard}>
           <h3>🔥 Top Recommendations</h3>
           <p style={styles.subtitle}>Most popular items matched by AI and recommended to customers.</p>
           <div style={styles.productsList}>
-            {stats.topProducts.map((p, idx) => (
-              <div key={p.sku} style={styles.productRow}>
-                <div style={styles.prodRank}>#{idx + 1}</div>
-                <div style={styles.prodInfo}>
-                  <strong>{p.name}</strong>
-                  <small style={{ color: 'var(--text-secondary)' }}>SKU: {p.sku}</small>
-                </div>
-                <div style={styles.prodViews}>{p.views} recommendations</div>
+            {stats.topProducts.length === 0 ? (
+              <div style={{ padding: '1.25rem', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px dashed rgba(255,255,255,0.12)', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                <p style={{ margin: '0 0 0.75rem' }}>No product recommendations or orders recorded yet.</p>
+                {onNavigateTab && (
+                  <button type="button" className="btn btn-secondary" onClick={() => onNavigateTab('catalog')}>
+                    Add Products in Catalog
+                  </button>
+                )}
               </div>
-            ))}
+            ) : (
+              stats.topProducts.map((p, idx) => (
+                <div key={p.sku} style={styles.productRow}>
+                  <div style={styles.prodRank}>#{idx + 1}</div>
+                  <div style={styles.prodInfo}>
+                    <strong>{p.name}</strong>
+                    <small style={{ color: 'var(--text-secondary)' }}>SKU: {p.sku}</small>
+                  </div>
+                  <div style={styles.prodViews}>{p.views} recommendations</div>
+                </div>
+              ))
+            )}
           </div>
         </div>
 

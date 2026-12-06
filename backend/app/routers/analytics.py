@@ -1,13 +1,26 @@
 from datetime import datetime, timedelta, timezone
+import logging
+import re
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
+from prometheus_client import Counter
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from ..database import get_db
-from .. import models, security
+from .. import models, schemas, security
+from ..rate_limiter import InMemoryRateLimiter
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"], responses={401: {"description": "Unauthorized"}})
+analytics_event_limiter = InMemoryRateLimiter(requests_limit=60, window_seconds=60, name="analytics_event")
+frontend_events_counter = Counter(
+    "closely_frontend_events_total",
+    "First-party product analytics events emitted by the Closely web client",
+    ["event_name"],
+)
+_EVENT_NAME_RE = re.compile(r"^[a-zA-Z0-9_.:-]{1,64}$")
 
 
 @router.get("/dashboard")
@@ -150,3 +163,20 @@ def dashboard_summary(
         "top_products": top_products,
         "total_ai_messages": total_ai_messages
     }
+
+
+@router.post("/events", status_code=status.HTTP_202_ACCEPTED)
+def ingest_frontend_event(
+    payload: schemas.AnalyticsEventIn,
+    limiter: None = Depends(analytics_event_limiter),
+):
+    """First-party product analytics event collector (funnel & usage telemetry)."""
+    event_name = payload.event_name.strip()
+    if not _EVENT_NAME_RE.match(event_name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid analytics event name format.",
+        )
+    frontend_events_counter.labels(event_name=event_name).inc()
+    logger.info(f"[ANALYTICS_EVENT] name={event_name} path={(payload.path or '/')[:200]}")
+    return {"status": "accepted"}

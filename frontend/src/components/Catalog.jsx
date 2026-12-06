@@ -25,6 +25,8 @@ export default function Catalog({ token }) {
   const [success, setSuccess] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   useEffect(() => {
@@ -32,31 +34,38 @@ export default function Catalog({ token }) {
   }, [searchQuery]);
 
   const fetchProducts = async () => {
+    setListLoading(true);
+    setListError('');
     try {
       if (!searchQuery.trim()) {
         const res = await apiFetch('/api/catalog/products');
-        if (res.ok) {
-          const data = await res.json();
-          setProducts(data);
-          setAllProducts(data);
-          setNoResultsFound(false);
+        if (!res.ok) {
+          throw new Error(`Unable to load catalog (${res.status}).`);
         }
+        const data = await res.json();
+        setProducts(data);
+        setAllProducts(data);
+        setNoResultsFound(false);
       } else {
         const res = await apiFetch(`/api/catalog/products?q=${encodeURIComponent(searchQuery.trim())}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.length > 0) {
-            setProducts(data);
-            setNoResultsFound(false);
-          } else {
-            // No matching results found -> fallback to showing all products + notification
-            setProducts(allProducts);
-            setNoResultsFound(true);
-          }
+        if (!res.ok) {
+          throw new Error(`Search failed (${res.status}).`);
+        }
+        const data = await res.json();
+        if (data && data.length > 0) {
+          setProducts(data);
+          setNoResultsFound(false);
+        } else {
+          // No matching results found -> fallback to showing all products + notification
+          setProducts(allProducts);
+          setNoResultsFound(true);
         }
       }
     } catch (err) {
       console.error("Error fetching products:", err);
+      setListError(err.message || 'Could not load catalog products.');
+    } finally {
+      setListLoading(false);
     }
   };
 
@@ -203,7 +212,7 @@ export default function Catalog({ token }) {
   };
 
   return (
-    <div style={styles.container}>
+    <div className="catalog-shell" style={styles.container}>
       {isSidebarOpen && (
       <div style={styles.leftCol}>
         {/* 1. Bulk Catalog Upload Zone */}
@@ -444,6 +453,13 @@ export default function Catalog({ token }) {
           />
         </div>
 
+        {listError && (
+          <div style={{ ...styles.error, marginBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <span>⚠️ {listError}</span>
+            <button type="button" className="btn btn-secondary" onClick={fetchProducts} style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}>Retry</button>
+          </div>
+        )}
+
         {noResultsFound && (
           <div style={styles.noResultNotice}>
             ⚠️ No products found matching "<strong>{searchQuery}</strong>". Displaying all available inventory ({allProducts.length} items) below:
@@ -466,9 +482,13 @@ export default function Catalog({ token }) {
               </tr>
             </thead>
             <tbody>
-              {products.length === 0 ? (
+              {listLoading ? (
                 <tr>
-                  <td colSpan="8" style={styles.emptyTd}>No products in catalog. Upload a CSV or add manually to start.</td>
+                  <td colSpan="9" style={styles.emptyTd}>Loading product catalog...</td>
+                </tr>
+              ) : products.length === 0 ? (
+                <tr>
+                  <td colSpan="9" style={styles.emptyTd}>No products in catalog. Upload a CSV or add manually to start.</td>
                 </tr>
               ) : (
                 products.map((prod) => (

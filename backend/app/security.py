@@ -197,6 +197,8 @@ def get_current_user(token: str = Depends(get_token), db: Session = Depends(get_
         db.execute(text("SET LOCAL app.current_tenant = :org_id"), {"org_id": str(user.organization_id)})
     except Exception:
         pass
+    if verified_clerk_email:
+        setattr(user, "_auth_via_clerk", True)
     return user
 
 def get_current_org(current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)) -> models.Organization:

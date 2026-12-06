@@ -375,6 +375,10 @@ def teardown_test_db():
 def clean_tables(db):
     """Delete all rows across all tables atomically using DELETE in reverse order."""
     from app.database import tenant_var
+    from app.routers.auth import signup_limiter, verify_limiter, forgot_limiter
+    signup_limiter.requests.clear()
+    verify_limiter.requests.clear()
+    forgot_limiter.requests.clear()
     tenant_var.set(None)
     db.is_admin = True
     db.organization_id = None
@@ -409,8 +413,9 @@ def create_test_tenant(client, email, name, org_name, password="securepassword12
     """
     Register and log in a test tenant. Returns auth headers dict.
     """
-    from app.routers.auth import login_limiter
+    from app.routers.auth import login_limiter, signup_limiter
     login_limiter.requests.clear()
+    signup_limiter.requests.clear()
     
     signup_data = {
         "email": email,

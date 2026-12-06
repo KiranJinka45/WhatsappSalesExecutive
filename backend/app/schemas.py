@@ -72,7 +72,7 @@ class UserBase(BaseModel):
     name: Optional[str] = "User"
 
 class UserCreate(UserBase):
-    password: str
+    password: str = Field(..., min_length=8)
     organization_name: Optional[str] = None  # Needed if creating organization during signup
 
 class ForgotPasswordRequest(BaseModel):
@@ -83,10 +83,30 @@ class ResetPasswordRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=6)
     new_password: str = Field(..., min_length=8)
 
+class VerifyEmailRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=6)
+
+class DeleteAccountRequest(BaseModel):
+    confirmation: str = Field(..., min_length=1, max_length=20)
+    password: Optional[str] = None
+
+class ClientErrorIn(BaseModel):
+    message: str = Field(..., min_length=1, max_length=1000)
+    stack: Optional[str] = Field(default=None, max_length=4000)
+    component_stack: Optional[str] = Field(default=None, max_length=2000)
+    url: Optional[str] = Field(default=None, max_length=500)
+    user_agent: Optional[str] = Field(default=None, max_length=500)
+
+class AnalyticsEventIn(BaseModel):
+    event_name: str = Field(..., min_length=1, max_length=64)
+    path: Optional[str] = Field(default=None, max_length=300)
+    properties: Optional[Dict[str, Any]] = None
+
 class UserOut(UserBase):
     id: UUID
     organization_id: UUID
     role: Optional[str] = "owner"
+    email_verified: bool = False
     created_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)

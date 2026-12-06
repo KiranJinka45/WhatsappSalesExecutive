@@ -1,4 +1,5 @@
 import React from 'react';
+import { captureError } from '../utils/errorTracker';
 
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -12,6 +13,7 @@ export default class ErrorBoundary extends React.Component {
 
   componentDidCatch(error, errorInfo) {
     this.setState({ errorInfo });
+    captureError(error, { componentStack: errorInfo?.componentStack });
     console.error("ErrorBoundary caught an unhandled rendering error:", error, errorInfo);
   }
 

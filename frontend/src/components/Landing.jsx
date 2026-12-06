@@ -302,6 +302,20 @@ export default function Landing({ onNavigate }) {
             <a href="#services" style={styles.footerLink}>Services</a>
             <a href="#features" style={styles.footerLink}>How It Works</a>
             <a href="#pricing" style={styles.footerLink}>Pricing</a>
+            <button
+              type="button"
+              onClick={() => onNavigate('privacy')}
+              style={{ ...styles.footerLink, background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('terms')}
+              style={{ ...styles.footerLink, background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}
+            >
+              Terms of Service
+            </button>
           </div>
         </div>
       </footer>

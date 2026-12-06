@@ -51,6 +51,8 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     role = Column(String(50), nullable=False)  # 'owner', 'staff'
     name = Column(String(255), nullable=False)
+    email_verified = Column(Boolean, default=False, server_default=text("false"), nullable=False)
+    email_verified_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     organization = relationship("Organization", back_populates="users")
