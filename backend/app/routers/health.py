@@ -162,8 +162,8 @@ def report_client_error(
     limiter: None = Depends(client_error_limiter),
 ):
     """Captures frontend runtime errors for structured server logs and optional Sentry forwarding."""
-    safe_msg = payload.message.replace("\n", " ").replace("\r", " ")[:500]
-    safe_url = (payload.url or "")[:200]
+    safe_msg = payload.message.replace("\n", " ").replace("\r", " ").replace("\t", " ")[:500]
+    safe_url = (payload.url or "").replace("\n", " ").replace("\r", " ").replace("\t", " ")[:200]
     logger.error(f"[CLIENT_ERROR] url={safe_url} msg={safe_msg}")
 
     if settings.SENTRY_DSN:

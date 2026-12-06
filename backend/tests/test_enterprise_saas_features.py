@@ -1,10 +1,11 @@
+import uuid
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import func
 
-from app import models
-from app.routers.auth import forgot_limiter, login_limiter, signup_limiter, verify_limiter
+from app import models, security
+from app.routers.auth import forgot_limiter, login_limiter, resend_verify_limiter, signup_limiter, verify_limiter
 from tests.conftest import TestingSessionLocal, app, clean_tables
 
 client = TestClient(app)
@@ -41,6 +42,7 @@ def setup_teardown():
     login_limiter.requests.clear()
     forgot_limiter.requests.clear()
     verify_limiter.requests.clear()
+    resend_verify_limiter.requests.clear()
     db = TestingSessionLocal()
     clean_tables(db)
     db.close()
@@ -193,3 +195,94 @@ def test_client_error_and_analytics_event_endpoints():
         json={"event_name": "invalid event name with spaces!!", "path": "/"},
     )
     assert bad_ev.status_code == 400
+
+    oversized_ev = client.post(
+        "/api/analytics/events",
+        json={
+            "event_name": "signup_completed",
+            "path": "/",
+            "properties": {f"k{i}": i for i in range(25)},
+        },
+    )
+    assert oversized_ev.status_code == 422
+
+
+def test_password_strength_and_team_account_deletion_guardrails():
+    # Weak passwords rejected at schema boundary
+    weak_res = client.post(
+        "/api/auth/signup",
+        json={
+            "email": "weak.user@example.com",
+            "name": "Weak User",
+            "password": "onlyletters",
+            "organization_name": "Weak Store",
+        },
+    )
+    assert weak_res.status_code == 422
+
+    fake_redis = _FakeRedis()
+    with patch("app.routers.auth.get_redis_client", return_value=fake_redis):
+        owner_res = client.post(
+            "/api/auth/signup",
+            json={
+                "email": "team.owner@example.com",
+                "name": "Team Owner",
+                "password": "Password123!",
+                "organization_name": "Team Store",
+            },
+        )
+        assert owner_res.status_code == 201
+        owner_token = owner_res.json()["access_token"]
+        org_id = owner_res.json()["user"]["organization_id"]
+        owner_headers = {"Authorization": f"Bearer {owner_token}"}
+
+        # Dedicated resend-verification rate limit triggers 429 on 4th rapid request
+        for _ in range(3):
+            ok_resend = client.post("/api/auth/resend-verification", headers=owner_headers)
+            assert ok_resend.status_code == 200
+        limited_resend = client.post("/api/auth/resend-verification", headers=owner_headers)
+        assert limited_resend.status_code == 429
+
+    # Add a staff user inside the same organization
+    db = TestingSessionLocal()
+    db.is_admin = True
+    try:
+        staff_user = models.User(
+            id=uuid.uuid4(),
+            organization_id=org_id,
+            email="team.staff@example.com",
+            password_hash=security.get_password_hash("StaffPass123!"),
+            role="staff",
+            name="Staff User",
+            email_verified=True,
+        )
+        db.add(staff_user)
+        db.commit()
+    finally:
+        db.is_admin = False
+        db.close()
+
+    # Sole owner cannot delete account while other team members remain (409 Conflict)
+    blocked_owner_del = client.request(
+        "DELETE",
+        "/api/auth/account",
+        headers=owner_headers,
+        json={"confirmation": "DELETE", "password": "Password123!"},
+    )
+    assert blocked_owner_del.status_code == 409
+
+    # Staff member can delete their own account without soft-deleting the organization
+    staff_login = client.post("/api/auth/login", data={"username": "team.staff@example.com", "password": "StaffPass123!"})
+    assert staff_login.status_code == 200
+    staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+    staff_del = client.request(
+        "DELETE",
+        "/api/auth/account",
+        headers=staff_headers,
+        json={"confirmation": "DELETE", "password": "StaffPass123!"},
+    )
+    assert staff_del.status_code == 200
+
+    # Organization remains active for the owner
+    owner_me = client.get("/api/auth/me", headers=owner_headers)
+    assert owner_me.status_code == 200

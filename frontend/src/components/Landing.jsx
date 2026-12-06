@@ -94,6 +94,14 @@ export default function Landing({ onNavigate }) {
               <span>💳</span>
               <span>Pricing & Plans</span>
             </button>
+            <button className="mobile-menu-link" onClick={() => { setMobileMenuOpen(false); onNavigate('privacy'); }}>
+              <span>🔒</span>
+              <span>Privacy Policy</span>
+            </button>
+            <button className="mobile-menu-link" onClick={() => { setMobileMenuOpen(false); onNavigate('terms'); }}>
+              <span>📜</span>
+              <span>Terms of Service</span>
+            </button>
 
             <div className="mobile-menu-actions">
               <button 

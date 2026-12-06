@@ -198,16 +198,20 @@ export default function Catalog({ token }) {
 
   const handleDeleteProduct = async (id) => {
     if (!window.confirm("Are you sure you want to delete this product?")) return;
+    setListError('');
     try {
       const res = await apiFetch(`/api/catalog/products/${id}`, {
         method: 'DELETE'
       });
-      if (res.ok) {
-        if (editingProductId === id) resetForm();
-        fetchProducts();
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Could not delete product (${res.status}).`);
       }
+      if (editingProductId === id) resetForm();
+      fetchProducts();
     } catch (err) {
       console.error("Error deleting product:", err);
+      setListError(err.message || 'Could not delete product.');
     }
   };
 
@@ -295,7 +299,7 @@ export default function Catalog({ token }) {
           </div>
 
           <form onSubmit={handleManualSubmit} style={styles.manualForm}>
-            <div style={styles.formRow}>
+            <div className="responsive-form-row" style={styles.formRow}>
               <div style={styles.inputGroup}>
                 <label style={styles.label}>SKU *</label>
                 <input type="text" className="form-input" style={styles.compactInput} value={sku} onChange={e => setSku(e.target.value)} required />
@@ -306,7 +310,7 @@ export default function Catalog({ token }) {
               </div>
             </div>
 
-            <div style={styles.formRow}>
+            <div className="responsive-form-row" style={styles.formRow}>
               <div style={styles.inputGroup}>
                 <label style={styles.label}>Price (INR) *</label>
                 <input type="number" className="form-input" style={styles.compactInput} value={price} onChange={e => setPrice(e.target.value)} required />
@@ -317,7 +321,7 @@ export default function Catalog({ token }) {
               </div>
             </div>
 
-            <div style={styles.formRow}>
+            <div className="responsive-form-row" style={styles.formRow}>
               <div style={styles.inputGroup}>
                 <label style={styles.label}>Fabric</label>
                 <input type="text" className="form-input" style={styles.compactInput} placeholder="Silk" value={fabric} onChange={e => setFabric(e.target.value)} />
@@ -328,7 +332,7 @@ export default function Catalog({ token }) {
               </div>
             </div>
 
-            <div style={styles.formRow}>
+            <div className="responsive-form-row" style={styles.formRow}>
               <div style={styles.inputGroup}>
                 <label style={styles.label}>Gender</label>
                 <select className="form-input" style={styles.compactInput} value={gender} onChange={e => setGender(e.target.value)}>

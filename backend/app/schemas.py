@@ -1,4 +1,6 @@
-from pydantic import BaseModel, EmailStr, Field, ConfigDict
+import json
+import re
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from decimal import Decimal
@@ -71,9 +73,22 @@ class UserBase(BaseModel):
     email: EmailStr
     name: Optional[str] = "User"
 
+def _validate_strong_password(value: str) -> str:
+    if len(value) < 8 or not value.strip():
+        raise ValueError("Password must be at least 8 characters.")
+    if not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
+        raise ValueError("Password must contain at least one letter and one number.")
+    return value
+
+
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8)
     organization_name: Optional[str] = None  # Needed if creating organization during signup
+
+    @field_validator("password")
+    @classmethod
+    def password_strength(cls, v: str) -> str:
+        return _validate_strong_password(v)
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
@@ -82,6 +97,11 @@ class ResetPasswordRequest(BaseModel):
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6)
     new_password: str = Field(..., min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def new_password_strength(cls, v: str) -> str:
+        return _validate_strong_password(v)
 
 class VerifyEmailRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=6)
@@ -101,6 +121,17 @@ class AnalyticsEventIn(BaseModel):
     event_name: str = Field(..., min_length=1, max_length=64)
     path: Optional[str] = Field(default=None, max_length=300)
     properties: Optional[Dict[str, Any]] = None
+
+    @field_validator("properties")
+    @classmethod
+    def bound_properties(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is None:
+            return None
+        if len(v) > 20:
+            raise ValueError("Analytics properties cannot exceed 20 keys.")
+        if len(json.dumps(v, default=str)) > 2048:
+            raise ValueError("Analytics properties payload too large.")
+        return v
 
 class UserOut(UserBase):
     id: UUID

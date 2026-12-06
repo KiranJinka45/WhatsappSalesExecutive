@@ -21,9 +21,32 @@ login_limiter = InMemoryRateLimiter(requests_limit=5, window_seconds=60, name="l
 forgot_limiter = InMemoryRateLimiter(requests_limit=3, window_seconds=60, name="forgot_password")
 reset_limiter = InMemoryRateLimiter(requests_limit=5, window_seconds=60, name="reset_password")
 verify_limiter = InMemoryRateLimiter(requests_limit=10, window_seconds=60, name="verify_email")
+resend_verify_limiter = InMemoryRateLimiter(requests_limit=3, window_seconds=60, name="resend_verify")
 
 _OTP_TTL_SECONDS = 600
 _OTP_MAX_ATTEMPTS = 5
+
+
+def _cookie_security_flags() -> tuple[str, bool]:
+    is_prod = security.settings.APP_ENV == "production" or bool(os.getenv("RENDER"))
+    return ("none" if is_prod else "lax", bool(is_prod or security.settings.TESTING))
+
+
+def _set_auth_cookie(response: Response, access_token: str) -> None:
+    samesite, secure = _cookie_security_flags()
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        samesite=samesite,
+        secure=secure,
+        max_age=security.settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+def _clear_auth_cookie(response: Response) -> None:
+    samesite, secure = _cookie_security_flags()
+    response.delete_cookie("access_token", httponly=True, samesite=samesite, secure=secure)
 
 
 def _issue_and_send_otp(
@@ -170,15 +193,7 @@ def signup(
         )
 
         access_token = security.create_access_token(data={"sub": str(new_user.id)})
-        cookie_samesite = "none" if security.settings.APP_ENV == "production" or os.getenv("RENDER") else "lax"
-        response.set_cookie(
-            key="access_token",
-            value=f"{access_token}",
-            httponly=True,
-            samesite=cookie_samesite,
-            secure=True,
-            max_age=security.settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        )
+        _set_auth_cookie(response, access_token)
         return {
             "status": "success",
             "message": "User registered successfully",
@@ -210,21 +225,12 @@ def login(
         )
     
     access_token = security.create_access_token(data={"sub": str(user.id)})
-    cookie_samesite = "none" if security.settings.APP_ENV == "production" or os.getenv("RENDER") else "lax"
-    response.set_cookie(
-        key="access_token",
-        value=f"{access_token}",
-        httponly=True,
-        samesite=cookie_samesite,
-        secure=True,
-        max_age=security.settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
+    _set_auth_cookie(response, access_token)
     return {"status": "success", "message": "Successfully authenticated", "access_token": access_token}
 
 @router.post("/logout")
 def logout(response: Response):
-    cookie_samesite = "none" if security.settings.APP_ENV == "production" or os.getenv("RENDER") else "lax"
-    response.delete_cookie("access_token", httponly=True, samesite=cookie_samesite, secure=True)
+    _clear_auth_cookie(response)
     return {"status": "success"}
 
 
@@ -322,7 +328,7 @@ def verify_email(
 @router.post("/resend-verification")
 def resend_verification(
     current_user: models.User = Depends(security.get_current_user),
-    limiter: None = Depends(forgot_limiter),
+    limiter: None = Depends(resend_verify_limiter),
 ):
     """Sends a fresh 6-digit email verification code to the signed-in user."""
     if current_user.email_verified:
@@ -370,7 +376,23 @@ def delete_account(
             .scalar()
         ) or 0
 
-        if current_user.role == "owner" or other_users == 0:
+        if other_users > 0 and current_user.role == "owner":
+            other_owners = (
+                db.query(func.count(models.User.id))
+                .filter(
+                    models.User.organization_id == org_id,
+                    models.User.id != current_user.id,
+                    models.User.role == "owner",
+                )
+                .scalar()
+            ) or 0
+            if other_owners == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Assign another owner or remove remaining team members before deleting the sole owner account.",
+                )
+
+        if other_users == 0:
             org = db.query(models.Organization).filter(models.Organization.id == org_id).first()
             if org:
                 org.deleted_at = func.now()
@@ -400,8 +422,7 @@ def delete_account(
     finally:
         db.is_admin = False
 
-    cookie_samesite = "none" if security.settings.APP_ENV == "production" or os.getenv("RENDER") else "lax"
-    response.delete_cookie("access_token", httponly=True, samesite=cookie_samesite, secure=True)
+    _clear_auth_cookie(response)
     return {"status": "deleted", "message": "Account permanently deleted."}
 
 

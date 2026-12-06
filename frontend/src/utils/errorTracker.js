@@ -1,14 +1,27 @@
 import { API_BASE_URL } from '../api';
 
 let installed = false;
+let sentCount = 0;
+const MAX_ERRORS_PER_SESSION = 10;
+const recentMessages = new Map();
 
 export function captureError(error, context = {}) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || sentCount >= MAX_ERRORS_PER_SESSION) return;
 
-  const message =
+  const message = String(
     typeof error === 'string'
       ? error
-      : error?.message || 'Unknown frontend error';
+      : error?.message || 'Unknown frontend error'
+  ).slice(0, 1000);
+
+  const now = Date.now();
+  const lastSeen = recentMessages.get(message);
+  if (lastSeen && now - lastSeen < 10000) {
+    return;
+  }
+  recentMessages.set(message, now);
+  sentCount += 1;
+
   const stack = error?.stack ? String(error.stack).slice(0, 4000) : undefined;
   const componentStack = context?.componentStack
     ? String(context.componentStack).slice(0, 2000)
@@ -19,7 +32,7 @@ export function captureError(error, context = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message: String(message).slice(0, 1000),
+        message,
         stack,
         component_stack: componentStack,
         url: window.location.pathname.slice(0, 500),

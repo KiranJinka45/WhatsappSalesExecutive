@@ -375,10 +375,11 @@ def teardown_test_db():
 def clean_tables(db):
     """Delete all rows across all tables atomically using DELETE in reverse order."""
     from app.database import tenant_var
-    from app.routers.auth import signup_limiter, verify_limiter, forgot_limiter
+    from app.routers.auth import signup_limiter, verify_limiter, forgot_limiter, resend_verify_limiter
     signup_limiter.requests.clear()
     verify_limiter.requests.clear()
     forgot_limiter.requests.clear()
+    resend_verify_limiter.requests.clear()
     tenant_var.set(None)
     db.is_admin = True
     db.organization_id = None

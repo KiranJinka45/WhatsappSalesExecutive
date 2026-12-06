@@ -46,6 +46,8 @@ export default function Conversations({ token, brandPhone, userEmail }) {
   const [simName, setSimName] = useState('Sita Reddy');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState('');
   const [inspectedMessage, setInspectedMessage] = useState(null);
   const [replayStepIndex, setReplayStepIndex] = useState(-1);
   const [pendingApprovals, setPendingApprovals] = useState([]);
@@ -67,7 +69,7 @@ export default function Conversations({ token, brandPhone, userEmail }) {
   }, [statusFilter]);
 
   useEffect(() => {
-    fetchConversations();
+    fetchConversations(true);
   }, [statusFilter]);
 
   useEffect(() => {
@@ -183,7 +185,8 @@ export default function Conversations({ token, brandPhone, userEmail }) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const fetchConversations = async () => {
+  const fetchConversations = async (showSpinner = false) => {
+    if (showSpinner) setListLoading(true);
     try {
       const currentFilter = statusFilterRef.current;
       const path = currentFilter 
@@ -191,12 +194,17 @@ export default function Conversations({ token, brandPhone, userEmail }) {
         : '/api/conversations';
 
       const res = await apiFetch(path);
-      if (res.ok) {
-        const data = await res.json();
-        setConversations(data);
+      if (!res.ok) {
+        throw new Error(`Unable to load conversations (${res.status}).`);
       }
+      const data = await res.json();
+      setConversations(data);
+      setListError('');
     } catch (err) {
       console.error("Error fetching conversations:", err);
+      setListError(err.message || 'Could not load conversations.');
+    } finally {
+      if (showSpinner) setListLoading(false);
     }
   };
 
@@ -467,7 +475,16 @@ export default function Conversations({ token, brandPhone, userEmail }) {
         </div>
 
         <div style={styles.listContainer}>
-          {conversations.length === 0 ? (
+          {listLoading ? (
+            <p style={styles.emptyText}>Loading conversations...</p>
+          ) : listError ? (
+            <div style={{ padding: '0.75rem', fontSize: '0.8rem', color: '#fca5a5', textAlign: 'center' }}>
+              <div>⚠️ {listError}</div>
+              <button type="button" className="btn btn-secondary" onClick={() => fetchConversations(true)} style={{ marginTop: '0.5rem', padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}>
+                Retry
+              </button>
+            </div>
+          ) : conversations.length === 0 ? (
             <p style={styles.emptyText}>No chats active.</p>
           ) : (
             conversations.map((conv) => (

@@ -12,17 +12,30 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    if: ${{ secrets.DATABASE_URL != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install PostgreSQL 16 client tools
+      - name: Check backup configuration
+        id: config
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "DATABASE_URL secret not configured; skipping backup."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install PostgreSQL client tools
+        if: steps.config.outputs.enabled == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
 
       - name: Run verified pg_dump backup
+        if: steps.config.outputs.enabled == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           BACKUP_RETENTION_DAYS: "14"
@@ -31,6 +44,7 @@ jobs:
           ./scripts/backup_postgres.sh ./backups
 
       - name: Upload verified backup artifact (14-day retention)
+        if: steps.config.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: closely-postgres-backup-${{ github.run_id }}

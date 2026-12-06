@@ -208,6 +208,22 @@ export default function Auth({ onLoginSuccess, initialMode = 'login', onBackToLa
     e.preventDefault();
     setError('');
     setInfoMessage('');
+
+    if (!EMAIL_RE.test(email.trim())) {
+      setError('Please enter a valid business email address.');
+      return;
+    }
+    if (forgotStep === 'reset') {
+      if (!/^\d{6}$/.test(resetCode.trim())) {
+        setError('Please enter the 6-digit numeric reset code.');
+        return;
+      }
+      if (newPassword.length < 8 || !/[a-zA-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+        setError('New password must be at least 8 characters and include both letters and numbers.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       if (forgotStep === 'request') {

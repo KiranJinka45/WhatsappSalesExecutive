@@ -423,7 +423,7 @@ export default function App() {
           {activeTab === 'inbox' && <Conversations token={token} brandPhone={brandPhone} userEmail={currentUserEmail} />}
           {activeTab === 'catalog' && <Catalog token={token} />}
           {activeTab === 'reconciliation' && <ReconciliationQueue token={token} />}
-          {activeTab === 'settings' && <Settings token={token} onAccountDeleted={handleLogout} />}
+          {activeTab === 'settings' && <Settings token={token} onAccountDeleted={handleLogout} onNavigateLegal={(view) => navigatePublic(view)} />}
           {activeTab === 'analytics' && <Analytics token={token} onNavigateTab={handleTabSelect} />}
           {activeTab === 'integrations' && <Integrations />}
         </Suspense>

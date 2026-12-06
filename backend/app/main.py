@@ -484,13 +484,14 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
     return _add_cors_headers(resp, request)
 
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     logger.error(f"Validation error: {exc}", exc_info=True)
     resp = JSONResponse(
         status_code=422,
-        content={"detail": exc.errors()}
+        content={"detail": jsonable_encoder(exc.errors())}
     )
     return _add_cors_headers(resp, request)
 
@@ -499,7 +500,7 @@ async def response_validation_exception_handler(request: Request, exc: ResponseV
     logger.error(f"Response validation error: {exc}", exc_info=True)
     resp = JSONResponse(
         status_code=500,
-        content={"detail": f"Response validation error: {str(exc)}", "errors": exc.errors()}
+        content={"detail": f"Response validation error: {str(exc)}", "errors": jsonable_encoder(exc.errors())}
     )
     return _add_cors_headers(resp, request)
 

@@ -3,7 +3,9 @@ import { apiFetch } from '../api';
 import { launchEmbeddedSignup } from '../utils/metaEmbeddedSignup';
 import InstagramSettingsCard from './InstagramSettingsCard';
 
-export default function Settings({ token, onAccountDeleted }) {
+export default function Settings({ token, onAccountDeleted, onNavigateLegal }) {
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState('');
   const [name, setName] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [address, setAddress] = useState('');
@@ -143,29 +145,36 @@ export default function Settings({ token, onAccountDeleted }) {
   };
 
   const fetchProfile = async () => {
+    setProfileLoading(true);
+    setProfileError('');
     try {
       const res = await apiFetch('/api/brand/profile');
-      if (res.ok) {
-        const data = await res.json();
-        setName(data.name);
-        setWhatsappNumber(data.whatsapp_number || '');
-        setAddress(data.address || '');
-        setShippingPolicy(data.policies?.shipping || '');
-        setReturnPolicy(data.policies?.returns || '');
-        setFaqText(data.policies?.faqs || '');
-        setOperatingMode(data.policies?.operating_mode || 'SHADOW');
-        setKillSwitchEnabled(Boolean(data.policies?.emergency_kill_switch));
-        setKillSwitchReason(data.policies?.kill_switch_reason || '');
-        setKillSwitchActivatedAt(data.policies?.kill_switch_updated_at || null);
-        setWhatsappPhoneNumberId(data.whatsapp_phone_number_id || data.policies?.whatsapp_phone_number_id || '');
-        setWhatsappWabaId(data.whatsapp_business_account_id || data.policies?.whatsapp_business_account_id || '');
-        setWhatsappAccessToken(data.policies?.whatsapp_access_token || '');
-        setUpiVpa(data.upi_vpa || '');
-        setUpiPayeeName(data.upi_payee_name || '');
-        setAdminPhonesText((data.admin_whatsapp_phones || []).join(', '));
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Unable to load settings (${res.status}).`);
       }
+      const data = await res.json();
+      setName(data.name);
+      setWhatsappNumber(data.whatsapp_number || '');
+      setAddress(data.address || '');
+      setShippingPolicy(data.policies?.shipping || '');
+      setReturnPolicy(data.policies?.returns || '');
+      setFaqText(data.policies?.faqs || '');
+      setOperatingMode(data.policies?.operating_mode || 'SHADOW');
+      setKillSwitchEnabled(Boolean(data.policies?.emergency_kill_switch));
+      setKillSwitchReason(data.policies?.kill_switch_reason || '');
+      setKillSwitchActivatedAt(data.policies?.kill_switch_updated_at || null);
+      setWhatsappPhoneNumberId(data.whatsapp_phone_number_id || data.policies?.whatsapp_phone_number_id || '');
+      setWhatsappWabaId(data.whatsapp_business_account_id || data.policies?.whatsapp_business_account_id || '');
+      setWhatsappAccessToken(data.policies?.whatsapp_access_token || '');
+      setUpiVpa(data.upi_vpa || '');
+      setUpiPayeeName(data.upi_payee_name || '');
+      setAdminPhonesText((data.admin_whatsapp_phones || []).join(', '));
     } catch (err) {
       console.error("Error fetching brand profile:", err);
+      setProfileError(err.message || 'Could not load brand settings.');
+    } finally {
+      setProfileLoading(false);
     }
   };
 
@@ -359,6 +368,18 @@ export default function Settings({ token, onAccountDeleted }) {
           <h2>WhatsApp Business & Meta API Integration</h2>
           <p style={styles.subtitle}>Connect your official Meta WhatsApp Business Cloud API or Wasender Gateway credentials and train your AI knowledge base.</p>
         </div>
+
+        {profileLoading ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '1rem 0', color: 'var(--text-secondary)' }}>
+            <div className="spinner" style={{ width: '20px', height: '20px' }} />
+            <span>Loading workspace settings...</span>
+          </div>
+        ) : profileError ? (
+          <div style={{ ...styles.error, marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span>⚠️ {profileError}</span>
+            <button type="button" className="btn btn-secondary" onClick={fetchProfile}>Retry</button>
+          </div>
+        ) : null}
 
         <form onSubmit={handleUpdateProfile} style={styles.form}>
           <div style={styles.sectionTitle}>1. Meta WhatsApp Cloud API Integration</div>
@@ -648,7 +669,7 @@ export default function Settings({ token, onAccountDeleted }) {
 
           <div style={styles.sectionTitle}>2. Brand Profile Details</div>
           
-          <div style={styles.formRow}>
+          <div className="responsive-form-row" style={styles.formRow}>
             <div style={styles.inputGroup}>
               <label style={styles.label}>Brand Name</label>
               <input 
@@ -672,7 +693,7 @@ export default function Settings({ token, onAccountDeleted }) {
             </div>
           </div>
 
-          <div style={styles.formRow}>
+          <div className="responsive-form-row" style={styles.formRow}>
             <div style={styles.inputGroup}>
               <label style={styles.label}>Zero-Fee UPI ID (VPA)</label>
               <input
@@ -751,7 +772,7 @@ export default function Settings({ token, onAccountDeleted }) {
 
           <div style={styles.inputGroup}>
             <label style={styles.label}>AI Operating Mode</label>
-            <div style={{ display: 'flex', gap: '1rem', marginTop: '0.25rem' }}>
+            <div style={{ display: 'flex', gap: '1rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
               <label style={{ ...styles.radioLabel, borderColor: operatingMode === 'SHADOW' ? '#00ffc4' : 'rgba(255,255,255,0.1)', background: operatingMode === 'SHADOW' ? 'rgba(0,255,196,0.08)' : 'transparent' }}>
                 <input 
                   type="radio" 
@@ -855,6 +876,17 @@ export default function Settings({ token, onAccountDeleted }) {
             </button>
           </div>
         </div>
+
+        {onNavigateLegal && (
+          <div style={{ marginTop: '1.25rem', display: 'flex', gap: '1rem', justifyContent: 'flex-end', fontSize: '0.8rem', color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => onNavigateLegal('privacy')} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
+              Privacy Policy
+            </button>
+            <button type="button" onClick={() => onNavigateLegal('terms')} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
+              Terms of Service
+            </button>
+          </div>
+        )}
       </div>
 
       {showDeleteModal && (
