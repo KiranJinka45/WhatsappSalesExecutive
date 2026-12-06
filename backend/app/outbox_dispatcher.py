@@ -73,21 +73,97 @@ def dispatch_outbound_message(
         approval_req.status = "DISPATCHING"
     db.commit()
 
-    # 3. Construct Meta Cloud API Payload
+    # 3. Route by channel (Instagram Graph API vs WhatsApp Cloud API)
+    channel = (getattr(outbound_msg, "channel", None) or "whatsapp").lower()
+    media_url = getattr(outbound_msg, "media_url", None)
+
+    if channel == "instagram":
+        ig_token = getattr(org, "instagram_access_token", None) if org else None
+        is_ig_mock = not ig_token or "mock" in str(ig_token)
+        if is_ig_mock and getattr(settings, "TESTING", False):
+            mock_msg_id = f"igmid.mock.{outbox_id}"
+            outbound_msg.status = "SENT"
+            outbound_msg.provider_message_id = mock_msg_id
+            outbound_msg.sent_at = datetime.now(timezone.utc)
+            if approval_req:
+                approval_req.status = "SENT"
+                approval_req.sent_at = datetime.now(timezone.utc)
+            db.commit()
+            return {"status": "sent", "channel": "instagram", "message_id": mock_msg_id, "mock": True}
+
+        if not ig_token or not getattr(org, "is_instagram_connected", False):
+            err_text = "Instagram channel is not connected for this organization."
+            outbound_msg.status = "FAILED"
+            outbound_msg.last_error = err_text
+            if approval_req:
+                approval_req.status = "SEND_FAILED"
+                approval_req.error_message = err_text
+            db.commit()
+            return {"status": "failed", "error": err_text}
+
+        try:
+            from .services.instagram_service import send_instagram_image, send_instagram_text
+            if media_url:
+                send_instagram_image(ig_token, outbound_msg.recipient_phone, media_url)
+            ig_res = send_instagram_text(ig_token, outbound_msg.recipient_phone, outbound_msg.content)
+            msg_id = ig_res.get("message_id") or f"igmid.{outbox_id}"
+            outbound_msg.status = "SENT"
+            outbound_msg.provider_message_id = msg_id
+            outbound_msg.sent_at = datetime.now(timezone.utc)
+            if approval_req:
+                approval_req.status = "SENT"
+                approval_req.sent_at = datetime.now(timezone.utc)
+            db.commit()
+            return {"status": "sent", "channel": "instagram", "message_id": msg_id, "mock": False}
+        except httpx.TimeoutException as timeout_err:
+            err_msg = f"Instagram Provider Network Timeout: {timeout_err}"
+            outbound_msg.status = "UNKNOWN_PROVIDER_OUTCOME"
+            outbound_msg.last_error = err_msg
+            if approval_req:
+                approval_req.status = "SEND_FAILED"
+                approval_req.error_message = err_msg
+                conv = db.query(models.Conversation).filter(models.Conversation.id == approval_req.conversation_id).first()
+                if conv:
+                    conv.status = "HUMAN_TAKEOVER"
+            db.commit()
+            return {"status": "unknown_timeout", "error": err_msg}
+        except Exception as ig_err:
+            err_msg = str(ig_err)
+            outbound_msg.status = "FAILED"
+            outbound_msg.last_error = err_msg
+            if approval_req:
+                approval_req.status = "SEND_FAILED"
+                approval_req.error_message = err_msg
+            db.commit()
+            return {"status": "failed", "error": err_msg}
+
+    # WhatsApp Meta Cloud API Payload
     clean_phone = "".join([c for c in outbound_msg.recipient_phone if c.isdigit()])
     if clean_phone and not outbound_msg.recipient_phone.startswith("+"):
         clean_phone = f"{clean_phone}"
 
-    payload = {
-        "messaging_product": "whatsapp",
-        "recipient_type": "individual",
-        "to": clean_phone,
-        "type": "text",
-        "text": {
-            "preview_url": False,
-            "body": outbound_msg.content
+    if media_url:
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": clean_phone,
+            "type": "image",
+            "image": {
+                "link": media_url,
+                "caption": (outbound_msg.content or "")[:1024]
+            }
         }
-    }
+    else:
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": clean_phone,
+            "type": "text",
+            "text": {
+                "preview_url": False,
+                "body": outbound_msg.content
+            }
+        }
 
     from .security import decrypt_token
     raw_token = getattr(org, "whatsapp_access_token", None) or getattr(settings, "WHATSAPP_ACCESS_TOKEN", None) or "mock_token"

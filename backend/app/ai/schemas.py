@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, ConfigDict
 StructuredIntentType = Literal[
     "product_search",
     "stock_inquiry",
+    "checkout",
     "bargaining",
     "bulk_order",
     "complaint",
@@ -20,6 +21,7 @@ class ProductSearchCriteria(BaseModel):
     """
     Structured extraction of customer product preferences for deterministic SQL catalog querying.
     """
+    sku: Optional[str] = Field(None, description="Specific product SKU referenced by the customer")
     product_type: Optional[str] = Field(None, description="Type of apparel, e.g. Saree, Kurti, Lehenga, Dress")
     color: Optional[str] = Field(None, description="Color preference, e.g. Maroon, Blue, Gold, Green")
     fabric: Optional[str] = Field(None, description="Fabric material, e.g. Silk, Cotton, Kanjeevaram, Banarasi, Georgette")
@@ -93,5 +95,11 @@ class DraftGenerationResult(BaseModel):
     rule_triggered: Optional[str] = None
     detected_language: str = "en"
     detected_script: str = "latin"
+    approval_request_id: Optional[str] = None
+    outbox_id: Optional[str] = None
+    dispatched: bool = False
+    media_url: Optional[str] = None
+    order_ref: Optional[str] = None
+    upi_uri: Optional[str] = None
 
     model_config = ConfigDict(extra="ignore")

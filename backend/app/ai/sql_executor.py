@@ -42,6 +42,11 @@ def execute_deterministic_catalog_query(
         if criteria.is_in_stock_only:
             query = query.filter(models.Product.stock_count > 0)
 
+        # Direct SKU filter when provided
+        if getattr(criteria, "sku", None):
+            sku_clean = criteria.sku.strip()
+            query = query.filter(models.Product.sku.ilike(f"%{sku_clean}%"))
+
         # Budget filters
         if criteria.budget_min is not None and criteria.budget_min > 0:
             query = query.filter(models.Product.price >= criteria.budget_min)

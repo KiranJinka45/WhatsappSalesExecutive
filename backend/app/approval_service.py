@@ -25,7 +25,8 @@ def revalidate_catalog_facts(
     org_id: UUID,
     retrieval_ids: List[str],
     price_snapshot: Dict[str, Any],
-    stock_snapshot: Dict[str, Any]
+    stock_snapshot: Dict[str, Any],
+    skip_stock_check_skus: Optional[set] = None,
 ) -> Tuple[bool, Optional[str]]:
     """
     Revalidates catalog facts (prices and stock) against live SQL database before approving.
@@ -40,14 +41,15 @@ def revalidate_catalog_facts(
     ).all()
 
     prod_map = {p.sku: p for p in products}
+    reserved_skus = skip_stock_check_skus or set()
 
     for sku in retrieval_ids:
         prod = prod_map.get(sku)
         if not prod:
             return False, f"Product SKU '{sku}' is no longer available in the catalog."
 
-        # Check stock drift
-        if (prod.stock_count or 0) <= 0:
+        # Check stock drift (skip if already reserved under an active checkout Order)
+        if sku not in reserved_skus and (prod.stock_count or 0) <= 0:
             return False, f"Product SKU '{sku}' ({prod.name}) is currently out of stock."
 
         # Check price drift if price snapshot was captured
@@ -531,12 +533,28 @@ def approve_draft_atomic(
     old_status = approval.status
 
     # 5. Revalidate live catalog facts
+    reserved_skus = set()
+    meta = approval.metadata_ if isinstance(approval.metadata_, dict) else {}
+    checkout_ref = meta.get("checkout_order_ref")
+    if checkout_ref:
+        active_order = db.query(models.Order).filter(
+            models.Order.organization_id == tenant_id,
+            models.Order.order_ref == checkout_ref,
+            models.Order.status.in_(["pending", "payment_sent"])
+        ).first()
+        if active_order:
+            order_items = db.query(models.OrderItem).filter(
+                models.OrderItem.order_id == active_order.id
+            ).all()
+            reserved_skus = {oi.product_sku for oi in order_items if oi.product_sku}
+
     reval_ok, reval_err = revalidate_catalog_facts(
         db=db,
         org_id=tenant_id,
         retrieval_ids=approval.retrieval_ids or [],
         price_snapshot=approval.price_snapshot or {},
-        stock_snapshot=approval.stock_snapshot or {}
+        stock_snapshot=approval.stock_snapshot or {},
+        skip_stock_check_skus=reserved_skus,
     )
     if not reval_ok:
         audit = models.ApprovalAuditLog(
@@ -592,7 +610,9 @@ def approve_draft_atomic(
             provider_idempotency_key=outbox_key,
             payload_hash=msg_hash,
             recipient_phone=conv.customer_phone,
+            channel=getattr(conv, "channel", None) or meta.get("channel") or "whatsapp",
             content=final_text,
+            media_url=meta.get("media_url"),
             status="PENDING",
             attempt_count=0
         )

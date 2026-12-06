@@ -13,14 +13,37 @@ STRUCTURED_INTENTS = [
     "complaint",
     "refund",
     "inventory_query",
+    "checkout",
     "product_search",
     "product_visual_search",
     "shipping_exception",
     "general_query",
 ]
 
+CHECKOUT_PHRASES = [
+    "book this",
+    "payment link",
+    "send payment",
+    "want to buy",
+    "buy this",
+    "buy sku",
+    "pay via upi",
+    "upi link",
+    "upi qr",
+    "qr code",
+    "checkout",
+    "place order",
+    "confirm order",
+    "order this",
+    "purchase this",
+]
+
 def _post_process_intent(intent: str, message: str) -> str:
     msg_lower = message.lower().strip()
+
+    # 0. Explicit purchase/checkout overrides
+    if any(phrase in msg_lower for phrase in CHECKOUT_PHRASES):
+        return "checkout"
     
     # 1. Visual search overrides (Finding R1 / Intent disambiguation)
     # If the customer explicitly asks for photos, pics, images, or to show/send media
@@ -97,6 +120,8 @@ Respond with ONLY the exact intent name from: product_search, product_visual_sea
 """
     def _rule_fallback(msg: str) -> str:
         msg_lower = msg.lower()
+        # Checkout / immediate purchase
+        if any(phrase in msg_lower for phrase in CHECKOUT_PHRASES): return "checkout"
         # Visual search
         if any(w in msg_lower for w in ["pic", "pics", "photo", "photos", "image", "images", "visual"]): return "product_visual_search"
         # Discount inquiry (general promotions inquiry vs custom negotiation)

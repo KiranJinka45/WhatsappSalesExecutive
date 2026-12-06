@@ -36,6 +36,9 @@ class OrganizationBase(BaseModel):
     whatsapp_business_account_id: Optional[str] = None
     whatsapp_phone_number_id: Optional[str] = None
     is_whatsapp_connected: Optional[int] = 0
+    upi_vpa: Optional[str] = None
+    upi_payee_name: Optional[str] = None
+    admin_whatsapp_phones: List[str] = Field(default_factory=list)
     policies: Optional[Dict[str, Any]] = Field(default_factory=dict)
 
 class OrganizationCreate(OrganizationBase):
@@ -50,6 +53,9 @@ class OrganizationUpdate(BaseModel):
     whatsapp_phone_number_id: Optional[str] = None
     whatsapp_access_token: Optional[str] = None
     is_whatsapp_connected: Optional[int] = None
+    upi_vpa: Optional[str] = None
+    upi_payee_name: Optional[str] = None
+    admin_whatsapp_phones: Optional[List[str]] = None
     policies: Optional[Dict[str, Any]] = None
 
 class OrganizationOut(OrganizationBase):
@@ -232,9 +238,13 @@ class OrderItemOut(OrderItemBase):
 # Order
 class OrderBase(BaseModel):
     customer_phone: str
+    order_ref: Optional[str] = None
     status: str = "pending"
     payment_method: Optional[str] = None
     payment_id: Optional[str] = None
+    upi_uri: Optional[str] = None
+    qr_image_url: Optional[str] = None
+    reservation_expires_at: Optional[datetime] = None
     total_amount: Decimal
     shipping_address: Optional[str] = None
     notes: Optional[str] = None

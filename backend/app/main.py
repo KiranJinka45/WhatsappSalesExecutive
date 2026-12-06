@@ -234,6 +234,37 @@ async def lifespan(app: FastAPI):
                 if 'is_instagram_connected' not in org_columns:
                     logger.info("Auto-repair: Adding 'is_instagram_connected' to organizations...")
                     conn.execute(text("ALTER TABLE organizations ADD COLUMN is_instagram_connected BOOLEAN DEFAULT FALSE"))
+                if 'upi_vpa' not in org_columns:
+                    logger.info("Auto-repair: Adding 'upi_vpa' to organizations...")
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN upi_vpa VARCHAR(255)"))
+                if 'upi_payee_name' not in org_columns:
+                    logger.info("Auto-repair: Adding 'upi_payee_name' to organizations...")
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN upi_payee_name VARCHAR(255)"))
+                if 'admin_whatsapp_phones' not in org_columns:
+                    logger.info("Auto-repair: Adding 'admin_whatsapp_phones' to organizations...")
+                    conn.execute(text("ALTER TABLE organizations ADD COLUMN admin_whatsapp_phones JSONB DEFAULT '[]'::jsonb NOT NULL"))
+                if 'orders' in inspector.get_table_names():
+                    order_columns = [c['name'] for c in inspector.get_columns('orders')]
+                    if 'order_ref' not in order_columns:
+                        logger.info("Auto-repair: Adding 'order_ref' to orders...")
+                        conn.execute(text("ALTER TABLE orders ADD COLUMN order_ref VARCHAR(64)"))
+                    if 'upi_uri' not in order_columns:
+                        logger.info("Auto-repair: Adding 'upi_uri' to orders...")
+                        conn.execute(text("ALTER TABLE orders ADD COLUMN upi_uri TEXT"))
+                    if 'qr_image_url' not in order_columns:
+                        logger.info("Auto-repair: Adding 'qr_image_url' to orders...")
+                        conn.execute(text("ALTER TABLE orders ADD COLUMN qr_image_url TEXT"))
+                    if 'reservation_expires_at' not in order_columns:
+                        logger.info("Auto-repair: Adding 'reservation_expires_at' to orders...")
+                        conn.execute(text("ALTER TABLE orders ADD COLUMN reservation_expires_at TIMESTAMP WITH TIME ZONE"))
+                if 'outbound_messages' in inspector.get_table_names():
+                    outbox_columns = [c['name'] for c in inspector.get_columns('outbound_messages')]
+                    if 'channel' not in outbox_columns:
+                        logger.info("Auto-repair: Adding 'channel' to outbound_messages...")
+                        conn.execute(text("ALTER TABLE outbound_messages ADD COLUMN channel VARCHAR(20) DEFAULT 'whatsapp'"))
+                    if 'media_url' not in outbox_columns:
+                        logger.info("Auto-repair: Adding 'media_url' to outbound_messages...")
+                        conn.execute(text("ALTER TABLE outbound_messages ADD COLUMN media_url TEXT"))
                 if 'conversations' in inspector.get_table_names():
                     conv_columns = [c['name'] for c in inspector.get_columns('conversations')]
                     if 'channel' not in conv_columns:

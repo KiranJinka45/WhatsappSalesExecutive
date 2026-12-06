@@ -14,6 +14,7 @@ Your goal is to parse the customer's latest incoming WhatsApp message in context
 Structured Intents:
 - product_search: Customer looking for apparel by type, color, fabric, price/budget ceiling (e.g., "sarees under 4000", "red pattu saree", "show kurtis").
 - stock_inquiry: Inquiring about availability of specific sizes, colors, or reserving items (e.g., "do you have size XL in maroon?", "is this in stock?").
+- checkout: Customer wants to buy, book, place an order, or receive a UPI/payment link or QR code now (e.g., "book this", "send payment link", "I want to buy SKU X", "send UPI QR").
 - bargaining: Asking for custom discounts, haggling, price cuts, or final deal price (e.g., "can you give for 3000?", "final price?", "konchem thagginchandi").
 - bulk_order: Wholesale or high quantity queries (e.g., "I need 20 pieces for a wedding").
 - complaint: Defective items, wrong products received, late delivery escalations.
@@ -25,10 +26,11 @@ Structured Intents:
 
 Output MUST be a single valid JSON object with the following schema:
 {
-  "intent": "product_search | stock_inquiry | bargaining | bulk_order | complaint | refund | shipping_exception | general_faq | order_status | product_visual_search",
+  "intent": "product_search | stock_inquiry | checkout | bargaining | bulk_order | complaint | refund | shipping_exception | general_faq | order_status | product_visual_search",
   "confidence": 0.0 to 1.0,
   "explanation": "Short reasoning",
   "product_search": {
+    "sku": "string or null",
     "product_type": "string or null",
     "color": "string or null",
     "fabric": "string or null",
@@ -57,7 +59,28 @@ def _fallback_rule_extraction(message: str) -> IntentExtraction:
     
     # 1. Intent determination
     intent: StructuredIntentType = "product_search"
-    if any(w in msg_lower for w in ["pic", "pics", "photo", "photos", "image", "images", "visual"]):
+    checkout_phrases = [
+        "book this",
+        "payment link",
+        "send payment",
+        "want to buy",
+        "buy this",
+        "buy sku",
+        "pay via upi",
+        "upi link",
+        "upi qr",
+        "qr code",
+        "checkout",
+        "place order",
+        "confirm order",
+        "order this",
+        "i'll take",
+        "i will take",
+        "purchase this",
+    ]
+    if any(p in msg_lower for p in checkout_phrases):
+        intent = "checkout"
+    elif any(w in msg_lower for w in ["pic", "pics", "photo", "photos", "image", "images", "visual"]):
         intent = "product_visual_search"
     elif any(w in msg_lower for w in ["discount", "bargain", "less", "reduce", "cheap", "deal", "final price", "best price", "thagginch", "tagginch", "oka mata"]):
         intent = "bargaining"
@@ -80,6 +103,17 @@ def _fallback_rule_extraction(message: str) -> IntentExtraction:
 
     # 2. Extract product search criteria
     criteria = ProductSearchCriteria()
+
+    # SKU extraction (e.g. "SKU KAN-001", "buy KAN01", "sku: SAR-123")
+    sku_match = re.search(r"\bsku[:\s#-]*([A-Za-z0-9_-]{2,32})", msg_cleaned, re.IGNORECASE)
+    if sku_match:
+        criteria.sku = sku_match.group(1).strip()
+        criteria.keywords.append(criteria.sku)
+    else:
+        code_match = re.search(r"\b([A-Z]{2,}[_-]?\d{2,}[A-Za-z0-9_-]*)\b", message)
+        if code_match:
+            criteria.sku = code_match.group(1).strip()
+            criteria.keywords.append(criteria.sku)
     
     # Colors
     for c in ["maroon", "red", "blue", "green", "black", "white", "yellow", "pink", "purple", "orange", "gold", "silver"]:
@@ -130,7 +164,7 @@ def _fallback_rule_extraction(message: str) -> IntentExtraction:
         intent=intent,
         confidence=0.85,
         explanation="Deterministic rule-based fallback extraction",
-        product_search=criteria if intent in ["product_search", "stock_inquiry", "product_visual_search", "bargaining"] else None
+        product_search=criteria if intent in ["product_search", "stock_inquiry", "product_visual_search", "bargaining", "checkout"] else None
     )
 
 
@@ -162,7 +196,8 @@ Respond ONLY with valid JSON:"""
 
     try:
         raw_response = generate_content(prompt)
-        clean_json_str = raw_response.strip()
+        raw_text = raw_response.text if hasattr(raw_response, "text") else str(raw_response)
+        clean_json_str = (raw_text or "").strip()
         if clean_json_str.startswith("```json"):
             clean_json_str = clean_json_str[7:]
         if clean_json_str.startswith("```"):

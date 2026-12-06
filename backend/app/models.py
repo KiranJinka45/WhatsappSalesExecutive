@@ -26,6 +26,9 @@ class Organization(Base):
     instagram_page_id = Column(String(64), nullable=True)
     instagram_access_token = Column(Text, nullable=True)
     is_instagram_connected = Column(Boolean, default=False, server_default=text("false"))
+    upi_vpa = Column(String(255), nullable=True)
+    upi_payee_name = Column(String(255), nullable=True)
+    admin_whatsapp_phones = Column(JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False)
     policies = Column(JSONB, default=dict)  # shipping, return, exchange, general FAQs
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -171,10 +174,14 @@ class Order(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
     conversation_id = Column(UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True)
-    customer_phone = Column(String(20), nullable=False, index=True)
-    status = Column(String(50), default="pending")  # 'pending', 'payment_sent', 'paid', 'shipped', 'delivered', 'cancelled'
+    customer_phone = Column(String(64), nullable=False, index=True)
+    order_ref = Column(String(64), unique=True, nullable=True, index=True)
+    status = Column(String(50), default="pending")  # 'pending', 'payment_sent', 'paid', 'expired', 'shipped', 'delivered', 'cancelled'
     payment_method = Column(String(50), nullable=True)  # 'cod', 'upi', 'razorpay', 'stripe'
     payment_id = Column(String(255), nullable=True)  # External payment reference
+    upi_uri = Column(Text, nullable=True)
+    qr_image_url = Column(Text, nullable=True)
+    reservation_expires_at = Column(DateTime(timezone=True), nullable=True)
     total_amount = Column(Numeric(12, 2), nullable=False)
     shipping_address = Column(Text, nullable=True)
     notes = Column(Text, nullable=True)
@@ -338,8 +345,10 @@ class OutboundMessage(Base):
     message_version = Column(Integer, default=1, server_default="1", nullable=False)
     provider_idempotency_key = Column(String(100), unique=True, nullable=False, index=True)
     payload_hash = Column(String(64), nullable=False)
-    recipient_phone = Column(String(30), nullable=False)
+    recipient_phone = Column(String(64), nullable=False)
+    channel = Column(String(20), default="whatsapp", server_default="whatsapp", nullable=False)
     content = Column(Text, nullable=False)
+    media_url = Column(Text, nullable=True)
     status = Column(String(30), default="PENDING", server_default="PENDING", nullable=False, index=True)  # 'PENDING', 'DISPATCHING', 'SENT', 'FAILED', 'UNKNOWN_PROVIDER_OUTCOME', 'CANCELLED'
     provider_message_id = Column(String(100), nullable=True, index=True)
     attempt_count = Column(Integer, default=0, server_default="0", nullable=False)

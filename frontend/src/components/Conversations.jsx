@@ -130,7 +130,7 @@ export default function Conversations({ token, brandPhone, userEmail }) {
             const { event: eventType, data } = payload;
             fetchConversations();
 
-            if (eventType === 'new_approval' || eventType === 'status_change') {
+            if (eventType === 'new_approval' || eventType === 'new_approval_request' || eventType === 'status_change') {
               fetchPendingApprovals();
             }
 
@@ -246,12 +246,17 @@ export default function Conversations({ token, brandPhone, userEmail }) {
     setIsSubmittingApproval(true);
     setApprovalError('');
     try {
-      const payload = { action };
-      if (action === 'edit_and_send' || action === 'edit') {
-        payload.action = 'edit_and_send';
-        payload.edited_response = text;
-      }
-      const res = await apiFetch(`/api/approvals/${approvalId}/respond`, {
+      const isAtomicApprove = action === 'approve' || action === 'edit_and_send' || action === 'edit';
+      const endpoint = isAtomicApprove
+        ? `/api/approvals/${approvalId}/approve`
+        : `/api/approvals/${approvalId}/respond`;
+      const payload = isAtomicApprove
+        ? (action === 'edit_and_send' || action === 'edit'
+          ? { edited_response: text }
+          : {})
+        : { action };
+
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -265,7 +270,17 @@ export default function Conversations({ token, brandPhone, userEmail }) {
         if (selectedConvId) fetchChatDetail(selectedConvId);
       } else {
         const errData = await res.json().catch(() => ({}));
-        setApprovalError(errData.detail || 'Approval request failed. Please check inventory or retry.');
+        if (res.status === 409) {
+          setApprovalError(
+            `Price or inventory drift detected: ${errData.detail || 'Catalog snapshot no longer matches live DB.'} Refresh the draft or edit the reply before sending.`
+          );
+        } else if (res.status === 400) {
+          setApprovalError(
+            `Dispatch blocked: ${errData.detail || 'Item may be out of stock, expired, or blocked by the Emergency Kill Switch.'} Please refresh or edit the reply.`
+          );
+        } else {
+          setApprovalError(errData.detail || 'Approval request failed. Please refresh or retry.');
+        }
       }
     } catch (err) {
       console.error("Error responding to approval:", err);
@@ -695,8 +710,20 @@ export default function Conversations({ token, brandPhone, userEmail }) {
 
                   {/* Error Feedback */}
                   {approvalError && (
-                    <div style={{ padding: '0.4rem 0.6rem', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fca5a5', fontSize: '0.8rem', borderRadius: '4px', marginBottom: '0.5rem' }}>
-                      ⚠️ {approvalError}
+                    <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', padding: '0.5rem 0.75rem', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#fecaca', fontSize: '0.8rem', borderRadius: '4px', marginBottom: '0.5rem' }}>
+                      <span>⚠️ {approvalError}</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem', whiteSpace: 'nowrap' }}
+                        onClick={() => {
+                          setApprovalError('');
+                          fetchPendingApprovals();
+                          if (selectedConvId) fetchChatDetail(selectedConvId);
+                        }}
+                      >
+                        🔄 Refresh Draft
+                      </button>
                     </div>
                   )}
 
