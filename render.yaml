@@ -40,6 +40,16 @@ services:
         sync: false
       - key: WHATSAPP_VERIFY_TOKEN
         sync: false
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      - key: CLERK_FRONTEND_API_URL
+        sync: false
+      - key: CLERK_JWKS_URL
+        sync: false
+      - key: FRONTEND_PUBLIC_URL
+        value: https://closely-frontend.onrender.com
+      - key: BACKEND_PUBLIC_URL
+        value: https://closely-backend.onrender.com
       - key: GEMINI_MODEL
         value: gemini-flash-lite-latest
       - key: GROQ_MODEL

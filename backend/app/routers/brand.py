@@ -65,6 +65,7 @@ def get_brand_profile(
     return org
 
 @router.put("/profile", response_model=schemas.OrganizationOut)
+@router.patch("/profile", response_model=schemas.OrganizationOut)
 def update_brand_profile(
     profile_in: schemas.OrganizationUpdate,
     db: Session = Depends(get_db),
@@ -91,6 +92,35 @@ def update_brand_profile(
             update_data["whatsapp_number"] = target_num
         if "whatsapp_phone_number_id" in update_data:
             update_data["whatsapp_phone_number_id"] = target_phone_id
+        if "upi_vpa" in update_data:
+            vpa = str(update_data["upi_vpa"] or "").strip()
+            if vpa and ("@" not in vpa or any(ch.isspace() for ch in vpa)):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="UPI ID (VPA) must be a valid handle like storename@okicici with no spaces.",
+                )
+            update_data["upi_vpa"] = vpa or None
+        if "upi_payee_name" in update_data:
+            payee = str(update_data["upi_payee_name"] or "").strip()
+            update_data["upi_payee_name"] = payee or None
+        if "admin_whatsapp_phones" in update_data:
+            from ..services.snap_catalog_service import normalize_phone_e164
+            raw_phones = update_data["admin_whatsapp_phones"] or []
+            normalized_phones = []
+            seen = set()
+            for raw_p in raw_phones:
+                norm = normalize_phone_e164(str(raw_p))
+                if not norm:
+                    continue
+                if len(norm) < 10:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Invalid admin WhatsApp phone number '{raw_p}'. Use E.164 format (e.g. +919876543210).",
+                    )
+                if norm not in seen:
+                    seen.add(norm)
+                    normalized_phones.append(norm)
+            update_data["admin_whatsapp_phones"] = normalized_phones
 
         if target_num or target_phone_id:
             from sqlalchemy import or_, text

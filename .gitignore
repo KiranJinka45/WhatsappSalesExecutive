@@ -27,6 +27,8 @@ frontend/dist-ssr/
 # Logs
 *.log
 logs/
+static/uploads/
+backend/static/uploads/
 
 # OS/Editors
 .vscode/

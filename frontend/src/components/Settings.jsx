@@ -18,6 +18,9 @@ export default function Settings({ token }) {
   const [whatsappPhoneNumberId, setWhatsappPhoneNumberId] = useState('');
   const [whatsappWabaId, setWhatsappWabaId] = useState('');
   const [whatsappAccessToken, setWhatsappAccessToken] = useState('');
+  const [upiVpa, setUpiVpa] = useState('');
+  const [upiPayeeName, setUpiPayeeName] = useState('');
+  const [adminPhonesText, setAdminPhonesText] = useState('');
   const [testStatus, setTestStatus] = useState('');
   const [testing, setTesting] = useState(false);
 
@@ -144,9 +147,15 @@ export default function Settings({ token }) {
         setReturnPolicy(data.policies?.returns || '');
         setFaqText(data.policies?.faqs || '');
         setOperatingMode(data.policies?.operating_mode || 'SHADOW');
+        setKillSwitchEnabled(Boolean(data.policies?.emergency_kill_switch));
+        setKillSwitchReason(data.policies?.kill_switch_reason || '');
+        setKillSwitchActivatedAt(data.policies?.kill_switch_updated_at || null);
         setWhatsappPhoneNumberId(data.whatsapp_phone_number_id || data.policies?.whatsapp_phone_number_id || '');
         setWhatsappWabaId(data.whatsapp_business_account_id || data.policies?.whatsapp_business_account_id || '');
         setWhatsappAccessToken(data.policies?.whatsapp_access_token || '');
+        setUpiVpa(data.upi_vpa || '');
+        setUpiPayeeName(data.upi_payee_name || '');
+        setAdminPhonesText((data.admin_whatsapp_phones || []).join(', '));
       }
     } catch (err) {
       console.error("Error fetching brand profile:", err);
@@ -158,9 +167,10 @@ export default function Settings({ token }) {
       const res = await apiFetch('/api/brand/kill-switch');
       if (res.ok) {
         const data = await res.json();
-        setKillSwitchEnabled(data.kill_switch_enabled);
-        setKillSwitchReason(data.reason || '');
-        setKillSwitchActivatedAt(data.activated_at || null);
+        const isActive = data.emergency_kill_switch ?? data.kill_switch_enabled ?? false;
+        setKillSwitchEnabled(Boolean(isActive));
+        if (data.reason) setKillSwitchReason(data.reason);
+        setKillSwitchActivatedAt(data.updated_at || data.activated_at || null);
       }
     } catch (err) {
       console.error("Error fetching kill switch status:", err);
@@ -184,12 +194,14 @@ export default function Settings({ token }) {
       const res = await apiFetch('/api/brand/kill-switch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enable: nextEnable, reason })
+        body: JSON.stringify({ active: nextEnable, reason })
       });
       const data = await res.json();
       if (res.ok) {
-        setKillSwitchEnabled(data.kill_switch_enabled);
-        setKillSwitchReason(data.reason || '');
+        const isActive = data.emergency_kill_switch ?? data.kill_switch_enabled ?? nextEnable;
+        setKillSwitchEnabled(Boolean(isActive));
+        setKillSwitchReason(data.reason || reason || '');
+        setKillSwitchActivatedAt(data.updated_at || data.activated_at || new Date().toISOString());
         setSuccess(data.message || (nextEnable ? "🚨 Kill Switch ENGAGED" : "✅ Kill Switch DISENGAGED"));
       } else {
         setError(data.detail || "Failed to update kill switch");
@@ -234,6 +246,11 @@ export default function Settings({ token }) {
     setError('');
     setLoading(true);
 
+    const parsedAdminPhones = adminPhonesText
+      .split(/[\n,]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
     const payload = {
       name,
       whatsapp_number: whatsappNumber || null,
@@ -241,6 +258,9 @@ export default function Settings({ token }) {
       whatsapp_business_account_id: whatsappWabaId || null,
       whatsapp_access_token: whatsappAccessToken || null,
       address: address || null,
+      upi_vpa: upiVpa.trim() || null,
+      upi_payee_name: upiPayeeName.trim() || null,
+      admin_whatsapp_phones: parsedAdminPhones,
       policies: {
         shipping: shippingPolicy,
         returns: returnPolicy,
@@ -595,6 +615,46 @@ export default function Settings({ token }) {
             </div>
           </div>
 
+          <div style={styles.formRow}>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Zero-Fee UPI ID (VPA)</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g., storename@okicici"
+                value={upiVpa}
+                onChange={e => setUpiVpa(e.target.value)}
+              />
+              <small style={styles.helperText}>Used to auto-generate dynamic UPI payment links &amp; QR codes on checkout.</small>
+            </div>
+
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>UPI Payee / Business Display Name</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g., Silk Boutique Official"
+                value={upiPayeeName}
+                onChange={e => setUpiPayeeName(e.target.value)}
+              />
+              <small style={styles.helperText}>Shown in customers&apos; UPI app when paying (falls back to Brand Name).</small>
+            </div>
+          </div>
+
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>WhatsApp Snap-to-Catalog Admin Numbers (E.164)</label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="e.g., +919876543210, +919123456789"
+              value={adminPhonesText}
+              onChange={e => setAdminPhonesText(e.target.value)}
+            />
+            <small style={styles.helperText}>
+              Authorized owner/staff WhatsApp numbers that can forward product photos with a caption to instantly add SKUs to your catalog.
+            </small>
+          </div>
+
           <div style={styles.sectionTitle}>3. AI Grounding Policies & Knowledge Base</div>
 
           <div style={styles.inputGroup}>
@@ -688,7 +748,7 @@ export default function Settings({ token }) {
                 </div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
                   {killSwitchEnabled 
-                    ? `Activated on ${new Date(killSwitchActivatedAt).toLocaleString()}. Outbound messages are frozen.` 
+                    ? `Activated on ${killSwitchActivatedAt ? new Date(killSwitchActivatedAt).toLocaleString() : 'recently'}. Outbound messages are frozen.` 
                     : 'Immediately suspend all outbound WhatsApp customer messaging in case of emergency.'}
                 </div>
               </div>

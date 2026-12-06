@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks, Header, Response
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
+import os
 import logging
 import json
 import hmac
@@ -558,13 +559,24 @@ def process_message_async(
 
                 else:
                     # 7+ matches: Send top 4 direct image messages, then one final text message with hosted gallery page link
-                    from ..bsp_service import send_whatsapp_message
+                    from ..services.channel_dispatcher import dispatch_channel_message
                     from ..connection_manager import manager
+                    channel_name = getattr(conv, "channel", "whatsapp")
+                    sent_any = False
                     for p in matches[:4]:
                         img_url = p.image_urls[0] if p.image_urls and len(p.image_urls) > 0 else "https://via.placeholder.com/300"
                         caption = f"{p.name} — ₹{int(p.price)}"
                         
-                        send_whatsapp_message(conv.customer_phone, caption, org, media_url=img_url)
+                        img_res = dispatch_channel_message(
+                            org=org,
+                            channel=channel_name,
+                            recipient_id=conv.customer_phone,
+                            text=caption,
+                            media_url=img_url,
+                        )
+                        if img_res.get("status") in ("kill_switch_active", "shadow_mode_suppressed", "skipped"):
+                            break
+                        sent_any = True
                         
                         db_msg = models.Message(
                             conversation_id=conv.id,
@@ -597,17 +609,24 @@ def process_message_async(
                     slug = re.sub(r'[^a-z0-9]+', '-', org.name.lower()).strip('-')
                     max_p_val = entities.get("budget_max") or 100000
                     cat_val = category or "sarees"
-                    gallery_url = f"https://app.closelyai.com/catalog/{slug}?category={cat_val}&max_price={max_p_val}"
+                    frontend_base = os.getenv("FRONTEND_PUBLIC_URL", "https://closely-frontend.onrender.com").rstrip("/")
+                    gallery_url = f"{frontend_base}/catalog/{slug}?category={cat_val}&max_price={max_p_val}"
                     link_reply = f"We have many more options available! You can browse the full collection here: {gallery_url}"
                     
-                    send_whatsapp_message(conv.customer_phone, link_reply, org)
+                    if sent_any:
+                        dispatch_channel_message(
+                            org=org,
+                            channel=channel_name,
+                            recipient_id=conv.customer_phone,
+                            text=link_reply,
+                        )
                     
                     link_msg = models.Message(
                         conversation_id=conv.id,
                         sender="ai",
                         message_type="text",
                         content=link_reply,
-                        status="sent",
+                        status="sent" if sent_any else "pending",
                         metadata_={"intent": intent, "gallery_url": gallery_url}
                     )
                     db.add(link_msg)
@@ -630,498 +649,142 @@ def process_message_async(
                     tenant_var.reset(token)
                     return
 
-            # Semantic Search Context Retrieval
-            if intent in ["product_search", "inventory_query", "product_discovery", "similar_recommendation", "product_info", "availability"]:
-                # Entity Extraction
-                entities = ai_service.extract_entities(message_text, history_list)
-                logger.info(f"Extracted entities for conversation {conv_id}: {entities}")
-                
-                # Build search string (hybrid search logic: combine text with entities)
-                search_components = []
-                # Exclude short affirmative/negative words from cluttering semantic meaning
-                msg_lower = message_text.lower().strip()
-                if msg_lower not in ["yes", "yep", "yeah", "no", "nope", "ok", "okay", "sure", "please"]:
-                    search_components.append(message_text)
-                    
-                # Incorporate all relevant extracted entities for rich semantic meaning
-                for entity_key in ["product_type", "color", "fabric", "gender"]:
-                    val = entities.get(entity_key)
-                    if val and val.lower() != "unknown":
-                        search_components.append(val)
-                        
-                search_query = " ".join(search_components).strip()
-                if not search_query:
-                    search_query = message_text  # Fallback
-                    
-                logger.info(f"Refined search query for {conv_id}: '{search_query}'")
-                query_embedding = ai_service.get_embedding(search_query)
+            # Unified 3-Layer Draft Pipeline + Operating Mode & UPI Checkout Routing
+            extracted_entities = {}
+            if intent in ["product_search", "inventory_query", "checkout", "product_discovery", "similar_recommendation", "product_info", "availability"]:
+                try:
+                    extracted_entities = ai_service.extract_entities(message_text, history_list)
+                except Exception as ent_err:
+                    logger.warning(f"Entity extraction skipped/failed: {ent_err}")
 
-                # Deterministic SQL filtering by org, stock, price, category/item, color, and fabric
-                import re as _re
-                from sqlalchemy import or_
-                budget_max = entities.get("budget_max")
-                if budget_max is None:
-                    m_under = _re.search(r'(?:under|below|within|less than|upto|up to)\s*₹?\s*(\d[\d,]*)', message_text, _re.IGNORECASE)
-                    if m_under:
-                        try:
-                            budget_max = float(m_under.group(1).replace(",", ""))
-                            entities["budget_max"] = budget_max
-                        except ValueError:
-                            pass
-                budget_min = entities.get("budget_min")
-
-                base_query = db.query(models.Product).outerjoin(models.Category).filter(
-                    models.Product.organization_id == org_uuid,
-                    models.Product.stock_count > 0
-                )
-                if budget_min is not None:
-                    base_query = base_query.filter(models.Product.price >= float(budget_min))
-                if budget_max is not None:
-                    base_query = base_query.filter(models.Product.price <= float(budget_max))
-
-                # Apply item/category/fabric/color filters if extracted
-                item_term = (entities.get("product_type") or "").strip()
-                if item_term and item_term.lower() not in ("unknown", "saree", "sarees"):
-                    # Support multi-word phrases like "vintage kanchipuram" by matching each significant token
-                    tokens = [t for t in _re.split(r'[\s_]+', item_term) if len(t) > 2 and t.lower() not in ("saree", "sarees")]
-                    for tok in tokens:
-                        pat = f"%{tok}%"
-                        base_query = base_query.filter(
-                            or_(
-                                models.Product.name.ilike(pat),
-                                models.Product.description.ilike(pat),
-                                models.Product.fabric.ilike(pat),
-                                models.Category.name.ilike(pat),
-                            )
-                        )
-                if entities.get("color") and str(entities["color"]).lower() != "unknown":
-                    base_query = base_query.filter(models.Product.color.ilike(f"%{entities['color']}%"))
-                if entities.get("fabric") and str(entities["fabric"]).lower() != "unknown":
-                    fab = str(entities["fabric"]).strip()
-                    base_query = base_query.filter(
-                        or_(
-                            models.Product.fabric.ilike(f"%{fab}%"),
-                            models.Product.name.ilike(f"%{fab}%"),
-                            models.Category.name.ilike(f"%{fab}%"),
-                        )
-                    )
-
-                # Check if embedding is zero vector (fallback to text matching if offline/missing API key)
-                is_zero_vector = all(v == 0.0 for v in query_embedding) if query_embedding else True
-
-                catalog_matches = []
-                if not is_zero_vector:
-                    try:
-                        catalog_matches = base_query.order_by(
-                            models.Product.embedding.cosine_distance(query_embedding)
-                        ).limit(6).all()
-                    except Exception as vec_err:
-                        logger.warning(f"Vector search failed in database: {vec_err}. Falling back to keyword search.")
-                        catalog_matches = []
-
-                if is_zero_vector or not catalog_matches:
-                    keywords = [w.strip() for w in search_query.lower().split() if len(w.strip()) > 2 and w.strip() not in ("saree", "sarees", "under", "below")]
-                    filters = []
-                    for kw in keywords:
-                        filters.append(models.Product.name.ilike(f"%{kw}%"))
-                        filters.append(models.Product.sku.ilike(f"%{kw}%"))
-                        filters.append(models.Product.description.ilike(f"%{kw}%"))
-                        filters.append(models.Product.color.ilike(f"%{kw}%"))
-                        filters.append(models.Product.fabric.ilike(f"%{kw}%"))
-                        filters.append(models.Category.name.ilike(f"%{kw}%"))
-
-                    if filters:
-                        catalog_matches = base_query.filter(or_(*filters)).order_by(models.Product.price.asc()).limit(6).all()
-
-                    if not catalog_matches:
-                        catalog_matches = base_query.order_by(models.Product.price.asc()).limit(6).all()
-                
-                catalog_context = [{
-                    "sku": p.sku,
-                    "name": p.name,
-                    "price": float(p.price),
-                    "color": p.color,
-                    "fabric": p.fabric,
-                    "sizes": p.sizes,
-                    "stock_count": p.stock_count,
-                    "description": p.description,
-                    "image_urls": p.image_urls,
-                    "video_urls": p.video_urls
-                } for p in catalog_matches]
-                
-                # Retrieval Quality Layer Validation
-                is_valid, filtered_context, escalation_reason = ai_service.validate_retrieval(intent, entities, catalog_context)
-                
-                # Compute rejected items
-                raw_skus = {item["sku"] for item in catalog_context}
-                filtered_skus = {item["sku"] for item in filtered_context}
-                rejected_skus = list(raw_skus - filtered_skus)
-                
-                if not is_valid:
-                    logger.warning(f"Retrieval Quality Layer rejected context: {escalation_reason}")
-                
-                # Recommendation Ranker
-                ranked_context = ai_service.rank_recommendations(filtered_context)
-                catalog_context = ranked_context
-                
-                # Explainability Metadata
-                explainability_meta = {
-                    "intent": intent,
-                    "entities_extracted": entities,
-                    "language": detected_lang,
-                    "script": detected_script,
-                    "retrieved_products": [item["sku"] for item in catalog_context],
-                    "rejected_products": rejected_skus,
-                    "escalation_reason": escalation_reason if not is_valid else None
-                }
-            else:
-                explainability_meta = {
-                    "intent": intent,
-                    "language": detected_lang,
-                    "script": detected_script
-                }
-
-            # Generate grounded reply
-            policies_context = org.policies or {}
-            ai_reply = ai_service.generate_reply(
-                message_text, 
-                history_list, 
-                catalog_context, 
-                policies_context,
+            pipeline_result = ai_service.execute_draft_generation_pipeline(
+                db=db,
+                org=org,
+                conversation=conv,
+                customer_message_text=message_text,
+                history=history_list,
                 detected_language=detected_lang,
                 detected_script=detected_script,
-                customer_name=conv.customer_name or "Customer",
-                brand_name=org.name
+                pre_classified_intent=intent,
+                pre_extracted_entities=extracted_entities,
             )
 
-            # Run the deterministic Decision Engine to check safety policies & rules
-            decision_result = ai_service.decision_engine.evaluate(
-                intent=intent,
-                policies=policies_context,
-                grounding_valid=is_valid,
-                proposed_reply=ai_reply,
-                entities=entities,
-                catalog_context=catalog_context,
-            )
-            action = decision_result.action
-            reason = decision_result.reason
-            risk_score = decision_result.risk_score
-            ai_recommendation = decision_result.ai_recommendation
-            rule_triggered = decision_result.rule_triggered
-            
-            # End latency timer and compile telemetry
             latency = time.time() - pipeline_start_time
-            
-            from ..ai.client import last_llm_meta
-            llm_meta = last_llm_meta.get()
-            provider = llm_meta.get("provider", "fallback")
-            model = llm_meta.get("model", "mock")
-            input_tokens = llm_meta.get("input_tokens", 0)
-            output_tokens = llm_meta.get("output_tokens", 0)
-            estimated_cost = llm_meta.get("estimated_cost", 0.0)
-                
-            observability_log = {
-                "event": "ai_reply_observability",
-                "conversation_id": str(conv.id),
-                "organization_id": str(org_uuid),
-                "provider": provider,
-                "model": model,
-                "prompt_version": "v1.0",
-                "policy_version": "v1.0",
-                "decision_engine_version": getattr(ai_service.decision_engine, "DECISION_ENGINE_VERSION", "v1.0"),
-                "grounding_score": 1.0 if is_valid else 0.0,
-                "retrieval_ids": [item["sku"] for item in catalog_context] if catalog_context else [],
-                "latency": latency,
-                "tokens": {
-                    "input_tokens": input_tokens,
-                    "output_tokens": output_tokens,
-                    "total_tokens": input_tokens + output_tokens
-                },
-                "estimated_cost": estimated_cost,
-                "approval_request_id": None
-            }
-            explainability_meta["observability"] = observability_log
+            from ..connection_manager import manager
+            from ..services.channel_dispatcher import dispatch_channel_message
+            channel_name = getattr(conv, "channel", "whatsapp")
+            policies_context = org.policies if isinstance(org.policies, dict) else {}
+            explicit_mode = policies_context.get("operating_mode")
+            if explicit_mode:
+                operating_mode = str(explicit_mode).upper()
+            elif policies_context.get("shadow_mode") is True:
+                operating_mode = "SHADOW"
+            else:
+                operating_mode = "HUMAN_APPROVAL"
 
-            # Log AI message (set status depending on action)
-            ai_msg_status = "pending" if action == "wait_for_approval" else "sent"
-            ai_msg = models.Message(
-                conversation_id=conv.id,
-                sender="ai",
-                message_type="text",
-                content=ai_reply,
-                status=ai_msg_status,
-                metadata_=explainability_meta
-            )
-            db.add(ai_msg)
-            
-            # Update conversation metadata with preferences/budget tracking
-            meta = dict(conv.metadata_ or {})
-            if "under" in message_text.lower():
-                 words = message_text.lower().split()
-                 for i, w in enumerate(words):
-                      if w == "under" and i+1 < len(words):
-                           try:
-                               clean_price = "".join([c for c in words[i+1] if c.isdigit()])
-                               if clean_price:
-                                   meta["budget_limit"] = int(clean_price)
-                           except ValueError:
-                               pass
-            conv.metadata_ = meta
-            
-            if action == "wait_for_approval":
-                # Transition conversation status
-                conv.status = "WAITING_APPROVAL"
-                conv.escalation_reason = reason
+            if pipeline_result.action == "shadow_mode_suppressed":
+                logger.info(f"[SHADOW MODE] Draft generated internally via draft_pipeline for conv {conv.id} in {latency:.2f}s.")
+            elif pipeline_result.action == "kill_switch_halted":
+                logger.warning(f"[KILL SWITCH] Outbound halted via draft_pipeline for org {org_uuid}, conv {conv.id}.")
+                pending_msg = models.Message(
+                    conversation_id=conv.id,
+                    sender="ai",
+                    channel=channel_name,
+                    message_type="text",
+                    content=pipeline_result.proposed_response,
+                    media_url=pipeline_result.media_url,
+                    status="pending",
+                    metadata_={
+                        "intent": pipeline_result.intent_extraction.intent,
+                        "approval_request_id": pipeline_result.approval_request_id,
+                        "kill_switch": True,
+                    },
+                )
+                db.add(pending_msg)
+                db.commit()
+            elif operating_mode == "AUTONOMOUS" and pipeline_result.outbox_id:
+                logger.info(f"[AUTONOMOUS] Dispatched via approve_draft_atomic -> outbox {pipeline_result.outbox_id} in {latency:.2f}s.")
+                last_ai_msg = (
+                    db.query(models.Message)
+                    .filter(models.Message.conversation_id == conv.id, models.Message.sender == "ai")
+                    .order_by(models.Message.created_at.desc())
+                    .first()
+                )
+                if last_ai_msg:
+                    manager.broadcast(str(org_uuid), "new_message", {
+                        "conversation_id": str(conv.id),
+                        "message": {
+                            "id": str(last_ai_msg.id),
+                            "sender": last_ai_msg.sender,
+                            "channel": channel_name,
+                            "message_type": last_ai_msg.message_type,
+                            "content": last_ai_msg.content,
+                            "media_url": last_ai_msg.media_url,
+                            "status": last_ai_msg.status,
+                            "created_at": (last_ai_msg.created_at or datetime.now(timezone.utc)).isoformat(),
+                        },
+                    })
+            else:
+                # HUMAN_APPROVAL mode or escalation rule triggered
+                ai_msg = models.Message(
+                    conversation_id=conv.id,
+                    sender="ai",
+                    channel=channel_name,
+                    message_type="image" if pipeline_result.media_url else "text",
+                    content=pipeline_result.proposed_response,
+                    media_url=pipeline_result.media_url,
+                    status="pending",
+                    metadata_={
+                        "intent": pipeline_result.intent_extraction.intent,
+                        "approval_request_id": pipeline_result.approval_request_id,
+                        "order_ref": pipeline_result.order_ref,
+                        "upi_uri": pipeline_result.upi_uri,
+                        "latency": latency,
+                    },
+                )
+                db.add(ai_msg)
                 db.commit()
                 db.refresh(ai_msg)
-                
-                draft_hash = hashlib.sha256(ai_reply.strip().encode("utf-8")).hexdigest()
-                price_snap = {item["sku"]: float(item.get("price", 0.0)) for item in (catalog_context or []) if isinstance(item, dict) and "sku" in item}
-                stock_snap = {item["sku"]: int(item.get("stock_quantity", item.get("stock", 0))) for item in (catalog_context or []) if isinstance(item, dict) and "sku" in item}
 
-                # Create Approval Request record with complete audit metadata
-                approval = models.ApprovalRequest(
-                    conversation_id=conv.id,
-                    organization_id=org_uuid,
-                    status="WAITING_APPROVAL",
-                    reason=reason,
-                    proposed_response=ai_reply,
-                    ai_recommendation=ai_recommendation,
-                    risk_score=risk_score,
-                    llm_model=model,
-                    prompt_version="v1.0",
-                    retrieval_ids=[item["sku"] for item in catalog_context] if catalog_context else [],
-                    grounding_score=1.0 if is_valid else 0.0,
-                    decision_engine_version=getattr(ai_service.decision_engine, "DECISION_ENGINE_VERSION", "v1.0"),
-                    rule_triggered=rule_triggered,
-                    message_hash=draft_hash,
-                    price_snapshot=price_snap,
-                    stock_snapshot=stock_snap,
-                    metadata_={
-                        "intent": intent,
-                        "explainability_meta": explainability_meta
-                    }
-                )
-                db.add(approval)
-                db.commit()
-                db.refresh(approval)
+                if pipeline_result.approval_request_id:
+                    try:
+                        notif = models.Notification(
+                            organization_id=org_uuid,
+                            approval_request_id=uuid.UUID(pipeline_result.approval_request_id),
+                            type="ApprovalCreated",
+                            status="unread",
+                        )
+                        db.add(notif)
+                        db.commit()
+                    except Exception as notif_err:
+                        logger.debug(f"Notification creation skipped: {notif_err}")
 
-                # Log initial DRAFT_CREATED audit trail record
-                draft_audit = models.ApprovalAuditLog(
-                    organization_id=org_uuid,
-                    approval_request_id=approval.id,
-                    conversation_id=conv.id,
-                    action="DRAFT_CREATED",
-                    previous_status=None,
-                    new_status="WAITING_APPROVAL",
-                    message_content=ai_reply,
-                    message_hash=draft_hash,
-                    revalidation_passed=True,
-                    metadata_={
-                        "reason": reason,
-                        "intent": intent,
-                        "rule_triggered": rule_triggered
-                    }
-                )
-                db.add(draft_audit)
-                db.commit()
-
-                # Update approval_request_id in observability log and metadata
-                observability_log["approval_request_id"] = str(approval.id)
-                explainability_meta["observability"] = observability_log
-                ai_msg.metadata_ = explainability_meta
-                db.commit()
-                
-                logger.info(f"OBSERVABILITY METRICS: {json.dumps(observability_log)}")
-                
-                # Create a Persistent Notification
-                notification = models.Notification(
-                    organization_id=org_uuid,
-                    approval_request_id=approval.id,
-                    type="ApprovalCreated",
-                    status="unread"
-                )
-                db.add(notification)
-                db.commit()
-                
-                # Broadcast pending message and approval request to merchants
-                from ..connection_manager import manager
                 manager.broadcast(str(org_uuid), "new_message", {
                     "conversation_id": str(conv.id),
                     "message": {
                         "id": str(ai_msg.id),
                         "sender": ai_msg.sender,
+                        "channel": channel_name,
                         "message_type": ai_msg.message_type,
                         "content": ai_msg.content,
+                        "media_url": ai_msg.media_url,
                         "status": ai_msg.status,
-                        "error_message": ai_msg.error_message,
-                        "created_at": ai_msg.created_at.isoformat()
-                    }
+                        "created_at": (ai_msg.created_at or datetime.now(timezone.utc)).isoformat(),
+                    },
                 })
-                # Send human-escalation message to customer so they are not left in silence
-                from ..services.channel_dispatcher import dispatch_channel_message
-                escalation_text = "I'm connecting you with a store manager. They will get back to you shortly."
-                try:
-                    dispatch_channel_message(
-                        org=org,
-                        channel=getattr(conv, "channel", "whatsapp"),
-                        recipient_id=conv.customer_phone,
-                        text=escalation_text
-                    )
-                except Exception as dispatch_err:
-                    logger.error(f"Failed to send human-escalation message on approval hold: {dispatch_err}")
 
-                db.close()
-                tenant_var.reset(token)
-                return
-            
-            # Proceed to direct send
-            db.commit()
-            db.refresh(ai_msg)
-            
-            logger.info(f"OBSERVABILITY METRICS: {json.dumps(observability_log)}")
-            
-            # Broadcast AI response to connected merchant streams
-            from ..connection_manager import manager
-            manager.broadcast(str(org_uuid), "new_message", {
-                "conversation_id": str(conv.id),
-                "message": {
-                    "id": str(ai_msg.id),
-                    "sender": ai_msg.sender,
-                    "channel": getattr(conv, "channel", "whatsapp"),
-                    "message_type": ai_msg.message_type,
-                    "content": ai_msg.content,
-                    "status": ai_msg.status,
-                    "error_message": ai_msg.error_message,
-                    "created_at": (ai_msg.created_at or datetime.now(timezone.utc)).isoformat()
-                }
-            })
-            
-            # Trigger real outbound message dispatch with up to 3 retry attempts
-            from ..services.channel_dispatcher import dispatch_channel_message
-            dispatch_res = {"status": "failed", "error": "Not started"}
-            for out_attempt in range(3):
-                dispatch_res = dispatch_channel_message(
-                    org=org,
-                    channel=getattr(conv, "channel", "whatsapp"),
-                    recipient_id=conv.customer_phone,
-                    text=ai_reply
-                )
-                if dispatch_res.get("status") != "failed":
-                    break
-                if out_attempt < 2:
-                    time.sleep(0.5 * (2 ** out_attempt))
-            
-            if dispatch_res.get("status") == "failed":
-                logger.warning(f"Outbound delivery skipped/failed: {dispatch_res.get('error')}. Reply preserved in AI_ACTIVE mode for dashboard.")
-            else:
-                logger.info(f"Generated and sent reply via {getattr(conv, 'channel', 'whatsapp')}: '{ai_reply}' for customer: {conv.customer_phone}")
-                # Send matching product images + filtered catalog link when products were matched
-                if catalog_context:
-                    sent_img_count = 0
-                    for item in catalog_context:
-                        if sent_img_count >= 3:
-                            break
-                        urls = item.get("image_urls") or []
-                        valid_url = next((u.strip() for u in urls if isinstance(u, str) and u.strip().startswith("http")), None)
-                        if not valid_url:
-                            continue
-                        caption = f"{item['name']} — ₹{int(item['price'])}"
-                        img_res = dispatch_channel_message(
+                if pipeline_result.action == "wait_for_approval":
+                    escalation_text = "I'm connecting you with a store manager. They will get back to you shortly."
+                    try:
+                        dispatch_channel_message(
                             org=org,
-                            channel=getattr(conv, "channel", "whatsapp"),
+                            channel=channel_name,
                             recipient_id=conv.customer_phone,
-                            text=caption,
-                            media_url=valid_url,
+                            text=escalation_text,
                         )
-                        if img_res.get("status") != "failed":
-                            sent_img_count += 1
-                            img_msg = models.Message(
-                                conversation_id=conv.id,
-                                sender="ai",
-                                message_type="image",
-                                content=caption,
-                                media_url=valid_url,
-                                status="sent",
-                                metadata_={"sku": item["sku"], "price": item["price"], "intent": intent},
-                            )
-                            db.add(img_msg)
-                            db.commit()
-                            db.refresh(img_msg)
-                            manager.broadcast(str(org_uuid), "new_message", {
-                                "conversation_id": str(conv.id),
-                                "message": {
-                                    "id": str(img_msg.id),
-                                    "sender": img_msg.sender,
-                                    "channel": getattr(conv, "channel", "whatsapp"),
-                                    "message_type": "image",
-                                    "content": img_msg.content,
-                                    "media_url": img_msg.media_url,
-                                    "status": "sent",
-                                    "created_at": (img_msg.created_at or datetime.now(timezone.utc)).isoformat(),
-                                },
-                            })
-                            time.sleep(0.2)
+                    except Exception as dispatch_err:
+                        logger.error(f"Failed to send human-escalation message on approval hold: {dispatch_err}")
 
-                    import re as _re_slug
-                    slug = _re_slug.sub(r'[^a-z0-9]+', '-', org.name.lower()).strip('-')
-                    max_p = entities.get("budget_max")
-                    cat_q = (entities.get("product_type") or "").strip()
-                    frontend_base = os.getenv("FRONTEND_PUBLIC_URL", "https://closely-frontend.onrender.com").rstrip("/")
-                    qs_parts = []
-                    if cat_q:
-                        qs_parts.append(f"category={cat_q.replace(' ', '%20')}")
-                    if max_p is not None:
-                        qs_parts.append(f"max_price={int(float(max_p))}")
-                    gallery_url = f"{frontend_base}/catalog/{slug}" + (f"?{'&'.join(qs_parts)}" if qs_parts else "")
-                    link_text = f"Browse more matching sarees in our catalog: {gallery_url}"
-                    dispatch_channel_message(
-                        org=org,
-                        channel=getattr(conv, "channel", "whatsapp"),
-                        recipient_id=conv.customer_phone,
-                        text=link_text,
-                    )
-                    link_msg = models.Message(
-                        conversation_id=conv.id,
-                        sender="ai",
-                        message_type="text",
-                        content=link_text,
-                        status="sent",
-                        metadata_={"intent": intent, "gallery_url": gallery_url},
-                    )
-                    db.add(link_msg)
-                    db.commit()
-                    db.refresh(link_msg)
-                    manager.broadcast(str(org_uuid), "new_message", {
-                        "conversation_id": str(conv.id),
-                        "message": {
-                            "id": str(link_msg.id),
-                            "sender": link_msg.sender,
-                            "channel": getattr(conv, "channel", "whatsapp"),
-                            "message_type": "text",
-                            "content": link_msg.content,
-                            "status": "sent",
-                            "created_at": (link_msg.created_at or datetime.now(timezone.utc)).isoformat(),
-                        },
-                    })
-            
-            # Always preserve AI_ACTIVE status and mark message as sent for live dashboard
-            conv.status = "AI_ACTIVE"
-            ai_msg.status = "sent"
-            db.commit()
-            
-            manager.broadcast(str(org_uuid), "new_message", {
-                "conversation_id": str(conv.id),
-                "message": {
-                    "id": str(ai_msg.id),
-                    "sender": ai_msg.sender,
-                    "message_type": ai_msg.message_type,
-                    "content": ai_msg.content,
-                    "status": "sent",
-                    "created_at": ai_msg.created_at.isoformat()
-                }
-            })
-            
             db.close()
             tenant_var.reset(token)
             return
@@ -1278,6 +941,7 @@ async def receive_whatsapp_message(
     message_id = None
     msg_type = "text"
     media_id = None
+    image_url = None
     mime_type = None
     waba_id = None
     import time
@@ -1346,6 +1010,7 @@ async def receive_whatsapp_message(
             elif msg_type == "image":
                 image = message.get("image", {})
                 media_id = image.get("id")
+                image_url = image.get("link")
                 mime_type = image.get("mime_type") or "image/jpeg"
                 message_text = image.get("caption", "").strip() or "🖼️ [Image]"
         except (KeyError, IndexError) as e:
@@ -1383,6 +1048,7 @@ async def receive_whatsapp_message(
         customer_name = body.get("customer_name", "Customer")
         msg_type = body.get("message_type", "text")
         media_id = body.get("media_id")
+        image_url = body.get("image_url")
         mime_type = body.get("mime_type")
         if msg_type == "audio" and not message_text:
             message_text = "🎙️ [Voice Message]"
@@ -1478,6 +1144,23 @@ async def receive_whatsapp_message(
     from sqlalchemy import text
     db.execute(text("SET LOCAL app.current_tenant = :org_id"), {"org_id": str(org.id)})
 
+    # Phase 3: Admin Snap-to-Catalog ingestion trigger BEFORE customer buyer intent routing
+    if msg_type == "image" and (media_id or image_url):
+        from ..services.snap_catalog_service import is_authorized_admin_phone, process_snap_to_catalog_async
+        if is_authorized_admin_phone(customer_phone, getattr(org, "admin_whatsapp_phones", [])):
+            logger.info(f"[SNAP-TO-CATALOG] Routing authorized admin image upload from {customer_phone} for org {org.id}")
+            background_tasks.add_task(
+                process_snap_to_catalog_async,
+                str(org.id),
+                customer_phone,
+                message_text,
+                media_id=media_id,
+                image_url=image_url,
+                mime_type=mime_type,
+                base_url=str(request.base_url).rstrip("/"),
+            )
+            return {"status": "processing_admin_catalog_upload", "mode": "snap_to_catalog"}
+
     # Resolve/Create conversation using normalized phone or clean digits
     conv = db.query(models.Conversation).filter(
         models.Conversation.organization_id == org.id,
@@ -1548,12 +1231,25 @@ async def receive_whatsapp_message(
     return {"status": "processing"}
 
 
+def verify_payment_signature(payload: bytes, signature_header: str, secret: str) -> bool:
+    if not signature_header or not secret:
+        return False
+    expected_sig = signature_header.split("sha256=")[1] if signature_header.startswith("sha256=") else signature_header
+    computed_sig = hmac.new(
+        secret.encode("utf-8"),
+        payload,
+        hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected_sig.strip(), computed_sig)
+
+
 @router.post("/instagram")
 async def receive_instagram_message(
     request: Request,
     background_tasks: BackgroundTasks,
     x_hub_signature_256: Optional[str] = Header(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    limiter: None = Depends(webhook_limiter),
 ):
     """
     Receives incoming Instagram Direct Message (DM) webhook payloads from Meta.
@@ -1568,11 +1264,16 @@ async def receive_instagram_message(
 
     # Signature verification
     app_secret = getattr(settings, "META_APP_SECRET", None) or settings.WHATSAPP_APP_SECRET
-    if app_secret and not settings.TESTING and settings.APP_ENV != "development":
-        if not x_hub_signature_256 or not verify_meta_signature(payload_bytes, x_hub_signature_256, app_secret):
+    if not settings.TESTING:
+        if not app_secret:
+            if settings.APP_ENV != "development":
+                raise HTTPException(status_code=401, detail="Authentication credentials not provided")
+        elif not x_hub_signature_256 or not verify_meta_signature(payload_bytes, x_hub_signature_256, app_secret):
             raise HTTPException(status_code=403, detail="Invalid or missing signature")
 
     logger.info(f"Incoming Instagram webhook payload: {body}")
+
+    from sqlalchemy import text
 
     for entry in body.get("entry", []):
         ig_business_id = str(entry.get("id") or "")
@@ -1586,13 +1287,25 @@ async def receive_instagram_message(
             if event.get("message", {}).get("is_echo") or "delivery" in event or "read" in event:
                 continue
 
-            # Look up organization by instagram_business_account_id or instagram_page_id
-            org = db.query(models.Organization).filter(
-                (models.Organization.instagram_business_account_id == ig_business_id) |
-                (models.Organization.instagram_page_id == ig_business_id) |
-                (models.Organization.instagram_business_account_id == recipient_id) |
-                (models.Organization.instagram_page_id == recipient_id)
-            ).first()
+            # Elevate privileges temporarily to resolve organization across tenants (RLS fail-closed safe)
+            admin_token = tenant_var.set(None)
+            db.organization_id = None
+            old_is_admin = getattr(db, "is_admin", False)
+            db.is_admin = True
+            try:
+                db.execute(text("SET LOCAL app.current_tenant = ''"))
+                org = db.query(models.Organization).filter(
+                    models.Organization.deleted_at.is_(None),
+                    (
+                        (models.Organization.instagram_business_account_id == ig_business_id) |
+                        (models.Organization.instagram_page_id == ig_business_id) |
+                        (models.Organization.instagram_business_account_id == recipient_id) |
+                        (models.Organization.instagram_page_id == recipient_id)
+                    )
+                ).first()
+            finally:
+                db.is_admin = old_is_admin
+                tenant_var.reset(admin_token)
 
             if not org or not org.is_instagram_connected:
                 logger.warning(f"No connected organization found for Instagram recipient {ig_business_id} / {recipient_id}")
@@ -1614,65 +1327,83 @@ async def receive_instagram_message(
             if not text_content and not media_url:
                 continue
 
-            # Find or create Conversation scoped by channel="instagram"
-            conv = db.query(models.Conversation).filter(
-                models.Conversation.organization_id == org.id,
-                models.Conversation.customer_phone == sender_id,
-                models.Conversation.channel == "instagram"
-            ).first()
+            # Bind tenant context for RLS-scoped conversation and message writes
+            org_token = tenant_var.set(org.id)
+            db.organization_id = org.id
+            try:
+                db.execute(text("SET LOCAL app.current_tenant = :org_id"), {"org_id": str(org.id)})
 
-            if not conv:
-                conv = models.Conversation(
-                    organization_id=org.id,
-                    customer_phone=sender_id,
-                    customer_name=f"Instagram User ({sender_id[-4:] if len(sender_id) >= 4 else sender_id})",
+                # Find or create Conversation scoped by channel="instagram"
+                conv = db.query(models.Conversation).filter(
+                    models.Conversation.organization_id == org.id,
+                    models.Conversation.deleted_at.is_(None),
+                    models.Conversation.customer_phone == sender_id,
+                    models.Conversation.channel == "instagram"
+                ).first()
+
+                if not conv:
+                    conv = models.Conversation(
+                        organization_id=org.id,
+                        customer_phone=sender_id,
+                        customer_name=f"Instagram User ({sender_id[-4:] if len(sender_id) >= 4 else sender_id})",
+                        channel="instagram",
+                        status="AI_ACTIVE"
+                    )
+                    db.add(conv)
+                    db.commit()
+                    db.refresh(conv)
+
+                # Record customer inbound message
+                customer_msg = models.Message(
+                    conversation_id=conv.id,
+                    sender="customer",
                     channel="instagram",
-                    status="AI_ACTIVE"
+                    message_type=msg_type,
+                    content=text_content or f"[{msg_type.capitalize()} Attachment]",
+                    media_url=media_url,
+                    status="sent"
                 )
-                db.add(conv)
+                db.add(customer_msg)
                 db.commit()
-                db.refresh(conv)
+                db.refresh(customer_msg)
 
-            # Record customer inbound message
-            customer_msg = models.Message(
-                conversation_id=conv.id,
-                sender="customer",
-                channel="instagram",
-                message_type=msg_type,
-                content=text_content or f"[{msg_type.capitalize()} Attachment]",
-                media_url=media_url,
-                status="sent"
-            )
-            db.add(customer_msg)
-            db.commit()
-            db.refresh(customer_msg)
+                # Broadcast to Closely dashboard via SSE
+                from ..connection_manager import manager
+                manager.broadcast(str(org.id), "new_message", {
+                    "conversation_id": str(conv.id),
+                    "message": {
+                        "id": str(customer_msg.id),
+                        "sender": customer_msg.sender,
+                        "channel": "instagram",
+                        "message_type": customer_msg.message_type,
+                        "content": customer_msg.content,
+                        "media_url": customer_msg.media_url,
+                        "status": "sent",
+                        "created_at": customer_msg.created_at.isoformat()
+                    }
+                })
 
-            # Broadcast to Closely dashboard via WebSocket
-            from ..connection_manager import manager
-            manager.broadcast(str(org.id), "new_message", {
-                "conversation_id": str(conv.id),
-                "message": {
-                    "id": str(customer_msg.id),
-                    "sender": customer_msg.sender,
-                    "channel": "instagram",
-                    "message_type": customer_msg.message_type,
-                    "content": customer_msg.content,
-                    "media_url": customer_msg.media_url,
-                    "status": "sent",
-                    "created_at": customer_msg.created_at.isoformat()
-                }
-            })
+                if conv.status != "HUMAN_TAKEOVER":
+                    conv.status = "AI_ACTIVE"
+                    db.commit()
+                    manager.broadcast(str(org.id), "status_change", {
+                        "conversation_id": str(conv.id),
+                        "status": "AI_ACTIVE"
+                    })
 
-            # Queue AI response processing
-            background_tasks.add_task(
-                process_message_async,
-                str(org.id),
-                str(conv.id),
-                text_content or "",
-                msg_type=msg_type,
-                media_id=None,
-                mime_type=None
-            )
+                # Queue AI response processing
+                background_tasks.add_task(
+                    process_message_async,
+                    str(org.id),
+                    str(conv.id),
+                    text_content or "",
+                    msg_type=msg_type,
+                    media_id=None,
+                    mime_type=None
+                )
+            finally:
+                db.organization_id = None
+                tenant_var.reset(org_token)
 
     return Response(status_code=200)
 
@@ -1785,8 +1516,15 @@ class PaymentPayload(BaseModel):
     customer_phone: str
     amount: float
     currency: str = "INR"
+    order_ref: Optional[str] = None
+    payment_id: Optional[str] = None
 
-def send_payment_confirmation_async(org_id: str, customer_phone: str, amount: float):
+def send_payment_confirmation_async(
+    org_id: str,
+    customer_phone: str,
+    amount: float,
+    order_ref: Optional[str] = None,
+):
     import uuid
     org_uuid = uuid.UUID(org_id) if isinstance(org_id, str) else org_id
     db = SessionLocal()
@@ -1814,12 +1552,14 @@ def send_payment_confirmation_async(org_id: str, customer_phone: str, amount: fl
             logger.error(f"Conversation not found for customer phone {customer_phone} in payment confirmation task.")
             return
 
-        content = f"Namaste! We have received your payment of Rs. {amount:.2f}. Your order has been successfully placed. Thank you for shopping with us! 🙏"
+        ref_note = f" (Order Ref: {order_ref})" if order_ref else ""
+        content = f"Namaste! We have received your payment of Rs. {amount:.2f}{ref_note}. Your order has been confirmed and is being prepared for dispatch. Thank you for shopping with us! 🙏"
         
         # Save message
         ai_msg = models.Message(
             conversation_id=conv.id,
             sender="ai",
+            channel=getattr(conv, "channel", "whatsapp"),
             message_type="text",
             content=content,
             status="sent"
@@ -1835,6 +1575,7 @@ def send_payment_confirmation_async(org_id: str, customer_phone: str, amount: fl
             "message": {
                 "id": str(ai_msg.id),
                 "sender": ai_msg.sender,
+                "channel": getattr(conv, "channel", "whatsapp"),
                 "message_type": ai_msg.message_type,
                 "content": ai_msg.content,
                 "status": "sent",
@@ -1842,26 +1583,72 @@ def send_payment_confirmation_async(org_id: str, customer_phone: str, amount: fl
             }
         })
         
-        # Send via BSP
-        from ..bsp_service import send_whatsapp_message
-        send_whatsapp_message(customer_phone, content, org)
+        # Send via unified multi-channel dispatcher (WhatsApp / Instagram)
+        from ..services.channel_dispatcher import dispatch_channel_message
+        dispatch_channel_message(
+            org=org,
+            channel=getattr(conv, "channel", "whatsapp"),
+            recipient_id=customer_phone,
+            text=content,
+            from_approval=True,
+        )
     except Exception as e:
         logger.error(f"Failed to send payment confirmation asynchronously: {e}", exc_info=True)
     finally:
         db.close()
         tenant_var.reset(token)
 
-@router.post("/payments", responses={404: {"description": "Conversation not found"}})
-def receive_payment_webhook(
+@router.post(
+    "/payments",
+    responses={
+        401: {"description": "Payment webhook secret not configured"},
+        403: {"description": "Invalid or missing payment webhook signature"},
+        404: {"description": "Conversation not found"},
+    },
+)
+async def receive_payment_webhook(
+    request: Request,
     payload: PaymentPayload,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    authorization: Optional[str] = Header(None),
+    x_webhook_signature: Optional[str] = Header(None, alias="X-Webhook-Signature"),
+    x_razorpay_signature: Optional[str] = Header(None, alias="X-Razorpay-Signature"),
+    db: Session = Depends(get_db),
+    limiter: None = Depends(webhook_limiter),
 ):
     """
-    Simulates payment gateway webhook ingestion.
-    Updates conversation metadata funnel_stage to 'paid', logs order_value,
-    and asynchronously dispatches a payment confirmation message via WhatsApp.
+    Payment gateway webhook ingestion.
+    Verifies HMAC-SHA256 signature (X-Webhook-Signature / X-Razorpay-Signature)
+    or Bearer secret, updates conversation metadata funnel_stage to 'paid',
+    logs order_value, and asynchronously dispatches a payment confirmation.
     """
+    payload_bytes = await request.body()
+    payment_secret = (
+        getattr(settings, "PAYMENT_WEBHOOK_SECRET", None)
+        or getattr(settings, "STRIPE_SECRET_KEY", None)
+        or ""
+    ).strip()
+
+    sig_header = x_webhook_signature or x_razorpay_signature
+    bearer_token = ""
+    if authorization and authorization.startswith("Bearer "):
+        bearer_token = authorization.split(" ", 1)[1].strip()
+
+    if not settings.TESTING:
+        if not payment_secret:
+            logger.error("PAYMENT_WEBHOOK_SECRET is not configured. Rejecting payment webhook.")
+            raise HTTPException(status_code=401, detail="Authentication credentials not provided")
+        sig_valid = bool(sig_header and verify_payment_signature(payload_bytes, sig_header, payment_secret))
+        bearer_valid = bool(bearer_token and hmac.compare_digest(bearer_token, payment_secret))
+        if not (sig_valid or bearer_valid):
+            logger.warning("Rejected payment webhook with invalid or missing signature/token.")
+            raise HTTPException(status_code=403, detail="Invalid or missing payment webhook signature")
+    elif payment_secret:
+        sig_valid = bool(sig_header and verify_payment_signature(payload_bytes, sig_header, payment_secret))
+        bearer_valid = bool(bearer_token and hmac.compare_digest(bearer_token, payment_secret))
+        if not (sig_valid or bearer_valid):
+            raise HTTPException(status_code=403, detail="Invalid or missing payment webhook signature")
+
     # Temporarily bypass tenant filtering to find conversation globally by customer phone
     token = tenant_var.set(None)
     db.organization_id = None
@@ -1876,10 +1663,23 @@ def receive_payment_webhook(
             
         org_id = str(conv.organization_id)
         
+        # Transition matched pending Order -> paid & finalize stock deduction
+        from ..services.payment_service import confirm_upi_payment
+        confirmed_order = confirm_upi_payment(
+            db=db,
+            org_id=conv.organization_id,
+            customer_phone=payload.customer_phone,
+            amount=payload.amount,
+            order_ref=payload.order_ref,
+            payment_id=payload.payment_id,
+        )
+
         # Apply changes
         meta = dict(conv.metadata_ or {})
         meta["funnel_stage"] = "paid"
         meta["order_value"] = payload.amount
+        if confirmed_order and confirmed_order.order_ref:
+            meta["order_ref"] = confirmed_order.order_ref
         conv.metadata_ = meta
         db.commit()
         db.refresh(conv)
@@ -1889,7 +1689,8 @@ def receive_payment_webhook(
         manager.broadcast(org_id, "funnel_update", {
             "conversation_id": str(conv.id),
             "funnel_stage": "paid",
-            "order_value": payload.amount
+            "order_value": payload.amount,
+            "order_ref": confirmed_order.order_ref if confirmed_order else payload.order_ref,
         })
         
         # Enforce AI_ACTIVE status and trigger payment confirmation asynchronously
@@ -1904,10 +1705,16 @@ def receive_payment_webhook(
             send_payment_confirmation_async,
             org_id,
             payload.customer_phone,
-            payload.amount
+            payload.amount,
+            confirmed_order.order_ref if confirmed_order else payload.order_ref,
         )
         
-        return {"status": "success", "conversation_id": str(conv.id)}
+        return {
+            "status": "success",
+            "conversation_id": str(conv.id),
+            "order_id": str(confirmed_order.id) if confirmed_order else None,
+            "order_ref": confirmed_order.order_ref if confirmed_order else payload.order_ref,
+        }
     finally:
         db.is_admin = False
         tenant_var.reset(token)
