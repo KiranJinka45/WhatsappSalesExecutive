@@ -23,8 +23,7 @@ def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS vector;")
 
     conn = op.get_bind()
-    from sqlalchemy.engine import inspect
-    inspector = inspect(conn)
+    inspector = sa.inspect(conn)
     if 'organizations' in inspector.get_table_names():
         return
 
