@@ -33,6 +33,7 @@ class Settings(BaseSettings):
 
     # Additional Integrations
     STRIPE_SECRET_KEY: Optional[str] = None
+    PAYMENT_WEBHOOK_SECRET: Optional[str] = None
     STITCH_API_KEY: Optional[str] = None
     FIGMA_ACCESS_TOKEN: Optional[str] = None
     CORS_ORIGINS: Optional[str] = None

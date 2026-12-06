@@ -7,7 +7,8 @@ import logging
 from typing import Optional, List, Dict, Any
 
 from .. import models
-from ..bsp_service import send_whatsapp_message
+from .. import bsp_service
+from ..bsp_service import check_outbound_guardrails
 from .instagram_service import (
     send_instagram_text,
     send_instagram_image,
@@ -36,6 +37,16 @@ def dispatch_channel_message(
     channel = (channel or "whatsapp").lower()
 
     if channel == "instagram":
+        guardrail_block = check_outbound_guardrails(
+            org=org,
+            recipient_id=recipient_id,
+            from_approval=from_approval,
+            ignore_guardrails=ignore_guardrails,
+            channel="instagram",
+        )
+        if guardrail_block is not None:
+            return guardrail_block
+
         token = getattr(org, "instagram_access_token", None)
         if not token or not org.is_instagram_connected:
             logger.warning(
@@ -71,13 +82,16 @@ def dispatch_channel_message(
             return {"status": "failed", "error": str(e), "mock": False}
 
     # Default: WhatsApp Cloud API
-    return send_whatsapp_message(
-        to_phone=recipient_id,
-        content=text,
-        org=org,
-        media_url=media_url,
-        from_approval=from_approval,
-        ignore_guardrails=ignore_guardrails,
+    wa_kwargs: Dict[str, Any] = {"media_url": media_url}
+    if from_approval:
+        wa_kwargs["from_approval"] = True
+    if ignore_guardrails:
+        wa_kwargs["ignore_guardrails"] = True
+    return bsp_service.send_whatsapp_message(
+        recipient_id,
+        text,
+        org,
+        **wa_kwargs,
     )
 
 
@@ -97,6 +111,16 @@ async def dispatch_channel_message_async(
     channel = (channel or "whatsapp").lower()
 
     if channel == "instagram":
+        guardrail_block = check_outbound_guardrails(
+            org=org,
+            recipient_id=recipient_id,
+            from_approval=from_approval,
+            ignore_guardrails=ignore_guardrails,
+            channel="instagram",
+        )
+        if guardrail_block is not None:
+            return guardrail_block
+
         token = getattr(org, "instagram_access_token", None)
         if not token or not org.is_instagram_connected:
             logger.warning(
@@ -132,11 +156,14 @@ async def dispatch_channel_message_async(
             return {"status": "failed", "error": str(e), "mock": False}
 
     # Default: WhatsApp Cloud API
-    return send_whatsapp_message(
-        to_phone=recipient_id,
-        content=text,
-        org=org,
-        media_url=media_url,
-        from_approval=from_approval,
-        ignore_guardrails=ignore_guardrails,
+    wa_kwargs: Dict[str, Any] = {"media_url": media_url}
+    if from_approval:
+        wa_kwargs["from_approval"] = True
+    if ignore_guardrails:
+        wa_kwargs["ignore_guardrails"] = True
+    return bsp_service.send_whatsapp_message(
+        recipient_id,
+        text,
+        org,
+        **wa_kwargs,
     )

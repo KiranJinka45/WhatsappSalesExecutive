@@ -6,6 +6,58 @@ from . import models
 
 logger = logging.getLogger(__name__)
 
+def check_outbound_guardrails(
+    org: models.Organization,
+    recipient_id: str,
+    from_approval: bool = False,
+    ignore_guardrails: bool = False,
+    channel: str = "whatsapp",
+) -> Optional[Dict[str, Any]]:
+    """
+    Shared outbound guardrail evaluation across all messaging channels (WhatsApp & Instagram).
+    Returns a suppression/blocked dict if outbound delivery must be halted, or None if allowed.
+    """
+    if ignore_guardrails:
+        return None
+
+    policies = org.policies or {}
+    clean_recipient = "".join([c for c in str(recipient_id) if c.isdigit()]) or str(recipient_id)
+
+    # 0a. Emergency Kill Switch Guardrail
+    if policies.get("emergency_kill_switch") is True:
+        logger.warning(f"[KILL SWITCH ACTIVE] Outbound {channel} message to {clean_recipient} for org {org.id} halted.")
+        return {
+            "status": "kill_switch_active",
+            "error": "Emergency kill switch is currently active for this organization",
+            "mock": False
+        }
+
+    # 0b. Pilot Operating Mode & Shadow Mode Guardrails
+    operating_mode = policies.get("operating_mode", "SHADOW")
+    is_shadow = getattr(settings, "SHADOW_MODE", False) or policies.get("shadow_mode", False)
+
+    if not from_approval:
+        # Autonomous pipeline sending is suppressed in shadow mode OR human approval mode
+        if is_shadow or operating_mode == "HUMAN_APPROVAL":
+            logger.info(f"[GUARDRAIL] Autonomous {channel} message to {clean_recipient} suppressed (mode={operating_mode}, shadow={is_shadow}). Draft logged internally.")
+            return {
+                "status": "shadow_mode_suppressed",
+                "message_id": f"shadow-draft-{clean_recipient}-{org.id}",
+                "mock": True
+            }
+    else:
+        # Outbound initiated via verified Human Approval
+        if is_shadow and operating_mode != "HUMAN_APPROVAL" and policies.get("shadow_mode", True):
+            logger.info(f"[SHADOW MODE GUARDRAIL] Approved {channel} draft to {clean_recipient} suppressed in pure shadow mode.")
+            return {
+                "status": "shadow_mode_suppressed",
+                "message_id": f"shadow-draft-{clean_recipient}-{org.id}",
+                "mock": True
+            }
+
+    return None
+
+
 def send_whatsapp_message(
     to_phone: str,
     content: str,
@@ -24,38 +76,15 @@ def send_whatsapp_message(
     policies = org.policies or {}
     clean_phone = "".join([c for c in to_phone if c.isdigit()])
 
-    if not ignore_guardrails:
-        # 0a. Emergency Kill Switch Guardrail
-        if policies.get("emergency_kill_switch") is True:
-            logger.warning(f"[KILL SWITCH ACTIVE] Outbound WhatsApp message to {clean_phone} for org {org.id} halted.")
-            return {
-                "status": "kill_switch_active",
-                "error": "Emergency kill switch is currently active for this organization",
-                "mock": False
-            }
-
-        # 0b. Pilot Operating Mode & Shadow Mode Guardrails
-        operating_mode = policies.get("operating_mode", "SHADOW")
-        is_shadow = getattr(settings, "SHADOW_MODE", False) or policies.get("shadow_mode", False)
-
-        if not from_approval:
-            # Autonomous pipeline sending is suppressed in shadow mode OR human approval mode
-            if is_shadow or operating_mode == "HUMAN_APPROVAL":
-                logger.info(f"[GUARDRAIL] Autonomous message to {clean_phone} suppressed (mode={operating_mode}, shadow={is_shadow}). Draft logged internally.")
-                return {
-                    "status": "shadow_mode_suppressed",
-                    "message_id": f"shadow-draft-{clean_phone}-{org.id}",
-                    "mock": True
-                }
-        else:
-            # Outbound initiated via verified Human Approval
-            if is_shadow and operating_mode != "HUMAN_APPROVAL" and policies.get("shadow_mode", True):
-                logger.info(f"[SHADOW MODE GUARDRAIL] Approved draft to {clean_phone} suppressed in pure shadow mode.")
-                return {
-                    "status": "shadow_mode_suppressed",
-                    "message_id": f"shadow-draft-{clean_phone}-{org.id}",
-                    "mock": True
-                }
+    guardrail_block = check_outbound_guardrails(
+        org=org,
+        recipient_id=to_phone,
+        from_approval=from_approval,
+        ignore_guardrails=ignore_guardrails,
+        channel="whatsapp",
+    )
+    if guardrail_block is not None:
+        return guardrail_block
 
     from .security import decrypt_token, encrypt_token
     raw_token = getattr(org, "whatsapp_access_token", None) or policies.get("whatsapp_access_token") or getattr(settings, "WHATSAPP_ACCESS_TOKEN", None)

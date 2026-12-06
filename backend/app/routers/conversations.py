@@ -179,7 +179,8 @@ def send_agent_message(
         org=org,
         channel=channel_name,
         recipient_id=conv.customer_phone,
-        text=msg_in.content
+        text=msg_in.content,
+        from_approval=True,
     )
     
     if send_res.get("status") == "failed":

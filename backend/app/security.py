@@ -1,18 +1,74 @@
 import logging
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Dict, Optional
+import httpx
 from jose import jwt
 import bcrypt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
+from sqlalchemy import func, text
+from sqlalchemy.orm import Session, joinedload
 from .config import settings
 from .database import get_db, tenant_var, log_admin_access
 from . import models
 
 logger = logging.getLogger(__name__)
 
-from fastapi import Request
+_JWKS_CACHE: Dict[str, Any] = {"keys": None, "fetched_at": 0.0}
+_JWKS_TTL_SECONDS = 3600
+
+
+def _get_clerk_jwk_for_token(token: str) -> Optional[Dict[str, Any]]:
+    """Fetches and caches Clerk JWKS keys, returning the JWK matching the token's kid."""
+    jwks_url = (getattr(settings, "CLERK_JWKS_URL", None) or "").strip()
+    if not jwks_url:
+        return None
+    header = jwt.get_unverified_header(token)
+    kid = header.get("kid")
+    if not kid:
+        return None
+
+    now = time.time()
+    keys = _JWKS_CACHE.get("keys")
+    if not keys or (now - _JWKS_CACHE.get("fetched_at", 0.0)) > _JWKS_TTL_SECONDS:
+        resp = httpx.get(jwks_url, timeout=5.0)
+        resp.raise_for_status()
+        keys = resp.json().get("keys", [])
+        _JWKS_CACHE["keys"] = keys
+        _JWKS_CACHE["fetched_at"] = now
+
+    for key in keys:
+        if key.get("kid") == kid:
+            return key
+    return None
+
+
+def _verify_clerk_jwt(token: str) -> Optional[str]:
+    """
+    Verifies a Clerk RS256 session JWT against the configured Clerk JWKS endpoint
+    and returns the verified user email, or None if verification fails or Clerk is disabled.
+    """
+    clerk_secret = (getattr(settings, "CLERK_SECRET_KEY", None) or "").strip()
+    if not clerk_secret:
+        return None
+
+    jwk_key = _get_clerk_jwk_for_token(token)
+    if not jwk_key:
+        return None
+
+    issuer = (getattr(settings, "CLERK_FRONTEND_API_URL", None) or "").strip().rstrip("/") or None
+    payload = jwt.decode(
+        token,
+        jwk_key,
+        algorithms=["RS256"],
+        issuer=issuer,
+        options={"verify_aud": False},
+    )
+    email = payload.get("email") or payload.get("primary_email")
+    if not email or not isinstance(email, str):
+        return None
+    return email.strip().lower()
 
 def mask_sensitive_data(val: Optional[str]) -> str:
     """
@@ -81,42 +137,38 @@ def get_current_user(token: str = Depends(get_token), db: Session = Depends(get_
         headers={"WWW-Authenticate": "Bearer"},
     )
     user_id = None
-    is_clerk_auth = False
+    verified_clerk_email = None
     
-    # 1. Try decoding as native Closely JWT token
+    # 1. Try decoding as signed first-party Closely JWT token
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
         user_id = payload.get("sub")
     except Exception:
-        # 2. Try decoding as Clerk session token
+        # 2. Try verifying as RS256 Clerk JWT via JWKS (strict signature + email verification)
         try:
-            unverified_claims = jwt.get_unverified_claims(token)
-            clerk_sub = unverified_claims.get("sub")
-            iss = unverified_claims.get("iss", "")
-            if (clerk_sub and (str(clerk_sub).startswith("user_") or "clerk" in iss)) or "clerk" in str(unverified_claims):
-                is_clerk_auth = True
-                user_id = clerk_sub
-        except Exception:
+            verified_clerk_email = _verify_clerk_jwt(token)
+        except Exception as clerk_err:
+            logger.warning(f"Clerk JWT verification failed: {clerk_err}")
             raise credentials_exception
 
-    if not user_id:
-        print("[AUTH 401] get_current_user empty user_id after JWT decode", flush=True)
+    if not user_id and not verified_clerk_email:
+        print("[AUTH 401] get_current_user invalid or unverified token", flush=True)
         raise credentials_exception
         
     db.is_admin = True
-    log_admin_access("user_authentication_lookup", {"user_id": mask_sensitive_data(str(user_id))})
+    log_admin_access(
+        "user_authentication_lookup",
+        {"user_id": mask_sensitive_data(str(user_id or verified_clerk_email))},
+    )
     try:
-        from sqlalchemy import text
-        from sqlalchemy.orm import joinedload
         try:
             db.execute(text("SET LOCAL app.current_tenant = ''"))
         except Exception:
             pass
 
-        if is_clerk_auth:
-            # Look up first active user/org or match by email/clerk session
+        if verified_clerk_email:
             user = db.query(models.User).options(joinedload(models.User.organization)).filter(
-                models.User.role.in_(["owner", "staff"])
+                func.lower(models.User.email) == verified_clerk_email
             ).first()
         else:
             # Safely convert user_id to UUID
@@ -142,7 +194,6 @@ def get_current_user(token: str = Depends(get_token), db: Session = Depends(get_
     db.organization_id = user.organization_id
     # Force the local variable update in PostgreSQL immediately to enforce RLS
     try:
-        from sqlalchemy import text
         db.execute(text("SET LOCAL app.current_tenant = :org_id"), {"org_id": str(user.organization_id)})
     except Exception:
         pass
