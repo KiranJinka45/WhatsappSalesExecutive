@@ -140,7 +140,10 @@ def download_and_save_product_media(
     and persist to static/uploads/products/. Returns (image_bytes, public_url, local_path).
     """
     if media_id:
-        img_bytes = bsp_service.download_meta_media(media_id, org)
+        clean_media_id = str(media_id).strip()
+        if ".." in clean_media_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", clean_media_id):
+            raise ValueError("Invalid Meta media_id format.")
+        img_bytes = bsp_service.download_meta_media(clean_media_id, org)
     elif image_url:
         if not catalog_service.is_safe_image_url(image_url):
             raise ValueError("Unsafe or blocked external image URL (SSRF protection).")

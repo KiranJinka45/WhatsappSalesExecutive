@@ -95,7 +95,7 @@ def dashboard_summary(
         db.query(func.sum(models.Order.total_amount))
         .filter(
             models.Order.organization_id == org.id,
-            models.Order.status != "cancelled"
+            models.Order.status.notin_(["cancelled", "expired"])
         )
         .scalar()
     ) or 0.0

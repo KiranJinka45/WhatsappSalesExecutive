@@ -124,8 +124,16 @@ def forgot_password(
 
     if user:
         code = f"{secrets.randbelow(900000) + 100000}"
-        r = get_redis_client()
-        r.set(f"pwd_reset:{normalized_email}", code, ex=600)
+        try:
+            r = get_redis_client()
+            r.set(f"pwd_reset:{normalized_email}", code, ex=600)
+            r.delete(f"pwd_reset_attempts:{normalized_email}")
+        except Exception as redis_err:
+            logger.error(f"Redis unavailable during forgot-password OTP store: {redis_err}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Password reset service temporarily unavailable.",
+            )
 
         resend_key = (security.settings.RESEND_API_KEY or "").strip()
         if resend_key:
@@ -150,19 +158,21 @@ def forgot_password(
                     timeout=10.0,
                 )
                 if res.status_code >= 400:
-                    print(f"[PASSWORD RESET] Resend API error {res.status_code} for {user.email}: {res.text}", flush=True)
-                    print(f"[PASSWORD RESET] Fallback 6-digit code for {user.email}: {code} (valid 10m)", flush=True)
+                    logger.error(f"Resend API error {res.status_code} for password reset email.")
+                    if security.settings.APP_ENV == "development":
+                        logger.info(f"[DEV PASSWORD RESET] Fallback 6-digit code for {user.email}: {code}")
                 else:
-                    print(f"[PASSWORD RESET] Sent OTP email via Resend to {user.email}", flush=True)
+                    logger.info(f"Sent password reset OTP email via Resend for user {user.id}.")
             except Exception as email_err:
-                print(f"[PASSWORD RESET] Resend request failed for {user.email}: {email_err}", flush=True)
-                print(f"[PASSWORD RESET] Fallback 6-digit code for {user.email}: {code} (valid 10m)", flush=True)
-        else:
-            print(f"[PASSWORD RESET] 6-digit verification code for {user.email}: {code} (valid 10m)", flush=True)
+                logger.error(f"Resend request failed for password reset: {email_err}")
+                if security.settings.APP_ENV == "development":
+                    logger.info(f"[DEV PASSWORD RESET] Fallback 6-digit code for {user.email}: {code}")
+        elif security.settings.APP_ENV == "development":
+            logger.info(f"[DEV PASSWORD RESET] 6-digit verification code for {user.email}: {code}")
 
     return {
         "status": "ok",
-        "message": "If an account exists for that email, a 6-digit reset code has been generated. Check your email or Render backend logs.",
+        "message": "If an account exists for that email, a 6-digit reset code has been sent.",
     }
 
 
@@ -172,13 +182,28 @@ def reset_password(
     db: Session = Depends(get_db),
     limiter: None = Depends(reset_limiter),
 ):
-    """Verifies the 6-digit Redis reset code and updates the user's password."""
+    """Verifies the 6-digit Redis reset code (max 5 attempts) and updates the user's password."""
     normalized_email = payload.email.strip().lower()
-    r = get_redis_client()
     redis_key = f"pwd_reset:{normalized_email}"
-    stored_code = r.get(redis_key)
+    attempts_key = f"pwd_reset_attempts:{normalized_email}"
+    try:
+        r = get_redis_client()
+        stored_code = r.get(redis_key)
+    except Exception as redis_err:
+        logger.error(f"Redis unavailable during reset-password verification: {redis_err}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Password reset service temporarily unavailable.",
+        )
 
     if not stored_code or not hmac.compare_digest(str(stored_code), payload.code.strip()):
+        try:
+            attempts = r.incr(attempts_key)
+            r.expire(attempts_key, 600)
+            if attempts >= 5:
+                r.delete(redis_key, attempts_key)
+        except Exception:
+            pass
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired password reset code.",
@@ -194,7 +219,10 @@ def reset_password(
     finally:
         db.is_admin = False
 
-    r.delete(redis_key)
+    try:
+        r.delete(redis_key, attempts_key)
+    except Exception:
+        pass
     return {"status": "ok", "message": "Password updated successfully. You can now sign in."}
 
 @router.get("/me", response_model=schemas.UserOut, responses={401: {"description": "Unauthorized"}})

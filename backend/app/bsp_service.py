@@ -262,6 +262,12 @@ def download_meta_media(media_id: str, org: models.Organization) -> bytes:
     """
     Downloads media file (audio/image) bytes from Meta Cloud API.
     """
+    import re
+    clean_media_id = str(media_id or "").strip()
+    if not clean_media_id or ".." in clean_media_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", clean_media_id):
+        raise ValueError("Invalid Meta media_id format.")
+    media_id = clean_media_id
+
     policies = org.policies or {}
     from .security import decrypt_token
     raw_token = getattr(org, "whatsapp_access_token", None) or policies.get("whatsapp_access_token") or getattr(settings, "WHATSAPP_ACCESS_TOKEN", None)

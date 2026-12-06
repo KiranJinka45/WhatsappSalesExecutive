@@ -57,26 +57,47 @@ async def upload_catalog_image(
     org: models.Organization = Depends(security.get_current_org),
     current_user: models.User = Depends(security.require_role("owner"))
 ):
-    if not file.content_type.startswith("image/"):
+    allowed_mimes = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"}
+    if not file.content_type or file.content_type.lower() not in allowed_mimes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File must be an image (JPEG, PNG, WebP, etc.)."
+            detail="File must be a raster image (JPEG, PNG, WebP, or GIF)."
         )
-    
-    ext = os.path.splitext(file.filename)[1] or ".jpg"
+
+    max_upload_bytes = 10 * 1024 * 1024
+    contents = await file.read()
+    if not contents or len(contents) > max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image must be non-empty and under 10 MB."
+        )
+
+    if contents.startswith(b"\xff\xd8\xff"):
+        ext = ".jpg"
+    elif contents.startswith(b"\x89PNG\r\n\x1a\n"):
+        ext = ".png"
+    elif contents[:4] == b"RIFF" and contents[8:12] == b"WEBP":
+        ext = ".webp"
+    elif contents[:6] in (b"GIF87a", b"GIF89a"):
+        ext = ".gif"
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or unsupported image file signature. Only JPEG, PNG, WebP, and GIF are allowed."
+        )
+
     unique_filename = f"{org.id}_{uuid.uuid4().hex[:10]}{ext}"
     upload_dir = "static/uploads"
     os.makedirs(upload_dir, exist_ok=True)
     file_path = os.path.join(upload_dir, unique_filename)
-    
-    contents = await file.read()
+
     with open(file_path, "wb") as f:
         f.write(contents)
-    
+
     base_url = str(request.base_url).rstrip("/")
     if "onrender.com" in base_url and base_url.startswith("http://"):
         base_url = base_url.replace("http://", "https://")
-    
+
     image_url = f"{base_url}/static/uploads/{unique_filename}"
     return {"url": image_url, "filename": unique_filename}
 
@@ -323,69 +344,85 @@ def delete_product(
 def get_public_products(
     tenant_slug: str = Query(..., description="Slugified name of the store"),
     category: Optional[str] = Query(None),
+    sku: Optional[str] = Query(None),
     min_price: Optional[Decimal] = Query(None),
     max_price: Optional[Decimal] = Query(None),
     db: Session = Depends(get_db)
 ):
     import re
-    # 1. Resolve organization by slug
+    from sqlalchemy import text
+    from ..database import tenant_var
+
     def get_slug(name: str) -> str:
-        return re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
+        return re.sub(r'[^a-z0-9]+', '-', (name or "").lower()).strip('-')
 
-    orgs = db.query(models.Organization).all()
-    target_org = None
-    for o in orgs:
-        if get_slug(o.name) == tenant_slug:
-            target_org = o
-            break
-            
-    if not target_org:
-        # Fallback to direct name prefix matching
-        for o in orgs:
-            if tenant_slug.replace('-', ' ') in o.name.lower():
-                target_org = o
-                break
-
-    if not target_org:
+    clean_slug = get_slug(tenant_slug)
+    if not clean_slug:
         raise HTTPException(status_code=404, detail="Store not found")
 
-    # 2. Query products scoped by target organization and active status
-    query = db.query(models.Product).filter(
-        models.Product.organization_id == target_org.id,
-        models.Product.stock_count > 0
-    )
+    old_is_admin = getattr(db, "is_admin", False)
+    token = tenant_var.set(None)
+    db.organization_id = None
+    db.is_admin = True
+    try:
+        orgs = db.query(models.Organization).filter(
+            models.Organization.deleted_at.is_(None)
+        ).all()
+        target_org = None
+        for o in orgs:
+            if get_slug(o.name) == clean_slug:
+                target_org = o
+                break
+        if not target_org:
+            raise HTTPException(status_code=404, detail="Store not found")
 
-    # 3. Apply category filter (fuzzy text match category name, fabric, or product name)
-    if category and category.strip():
-        cat_pat = f"%{category.strip()}%"
-        # We can join with categories or just check product attributes
-        query = query.filter(
-            or_(
-                models.Product.name.ilike(cat_pat),
-                models.Product.fabric.ilike(cat_pat),
-                models.Product.color.ilike(cat_pat)
-            )
+        db.is_admin = False
+        tenant_var.set(target_org.id)
+        db.organization_id = target_org.id
+        try:
+            db.execute(text("SET LOCAL app.current_tenant = :org_id"), {"org_id": str(target_org.id)})
+        except Exception:
+            pass
+
+        query = db.query(models.Product).filter(
+            models.Product.organization_id == target_org.id,
+            models.Product.stock_count > 0
         )
 
-    # 4. Apply price range limits
-    if min_price is not None:
-        query = query.filter(models.Product.price >= min_price)
-    if max_price is not None:
-        query = query.filter(models.Product.price <= max_price)
+        if sku and sku.strip():
+            query = query.filter(models.Product.sku.ilike(sku.strip()))
 
-    # 5. Order by price ascending
-    products = query.order_by(models.Product.price.asc()).limit(50).all()
+        if category and category.strip():
+            cat_pat = f"%{category.strip()}%"
+            query = query.filter(
+                or_(
+                    models.Product.name.ilike(cat_pat),
+                    models.Product.fabric.ilike(cat_pat),
+                    models.Product.color.ilike(cat_pat)
+                )
+            )
 
-    # 6. Format response structure
-    res_list = []
-    for p in products:
-        res_list.append({
-            "id": str(p.id),
-            "name": p.name,
-            "price": float(p.price),
-            "image_url": p.image_urls[0] if p.image_urls and len(p.image_urls) > 0 else "https://via.placeholder.com/300"
-        })
-    return res_list
+        if min_price is not None:
+            query = query.filter(models.Product.price >= min_price)
+        if max_price is not None:
+            query = query.filter(models.Product.price <= max_price)
+
+        products = query.order_by(models.Product.price.asc()).limit(50).all()
+
+        res_list = []
+        for p in products:
+            res_list.append({
+                "id": str(p.id),
+                "sku": p.sku,
+                "name": p.name,
+                "price": float(p.price),
+                "image_url": p.image_urls[0] if p.image_urls and len(p.image_urls) > 0 else "https://via.placeholder.com/300"
+            })
+        return res_list
+    finally:
+        db.is_admin = old_is_admin
+        db.organization_id = None
+        tenant_var.reset(token)
 
 
 STARTER_PACKS = {

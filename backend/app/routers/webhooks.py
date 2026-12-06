@@ -1649,14 +1649,38 @@ async def receive_payment_webhook(
         if not (sig_valid or bearer_valid):
             raise HTTPException(status_code=403, detail="Invalid or missing payment webhook signature")
 
-    # Temporarily bypass tenant filtering to find conversation globally by customer phone
+    if payload.amount is None or payload.amount <= 0:
+        raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
+
+    # Temporarily bypass tenant filtering to resolve order/conversation globally
     token = tenant_var.set(None)
     db.organization_id = None
     db.is_admin = True
     try:
-        conv = db.query(models.Conversation).filter(
-            models.Conversation.customer_phone == payload.customer_phone
-        ).order_by(models.Conversation.updated_at.desc()).first()
+        conv = None
+        if payload.order_ref:
+            matched_order_hint = db.query(models.Order).filter(
+                models.Order.order_ref == payload.order_ref,
+                models.Order.deleted_at.is_(None),
+            ).first()
+            if matched_order_hint and matched_order_hint.conversation_id:
+                conv = db.query(models.Conversation).filter(
+                    models.Conversation.id == matched_order_hint.conversation_id,
+                    models.Conversation.deleted_at.is_(None),
+                ).first()
+
+        if conv is None:
+            clean_digits = "".join(c for c in str(payload.customer_phone or "") if c.isdigit())
+            phone_variants = {str(payload.customer_phone).strip()}
+            if clean_digits:
+                phone_variants.add(clean_digits)
+                phone_variants.add(f"+{clean_digits}")
+                if len(clean_digits) == 10:
+                    phone_variants.add(f"+91{clean_digits}")
+            conv = db.query(models.Conversation).filter(
+                models.Conversation.customer_phone.in_(list(phone_variants)),
+                models.Conversation.deleted_at.is_(None),
+            ).order_by(models.Conversation.updated_at.desc()).first()
         
         if not conv:
             raise HTTPException(status_code=404, detail="Conversation not found for this customer phone")
@@ -1665,14 +1689,17 @@ async def receive_payment_webhook(
         
         # Transition matched pending Order -> paid & finalize stock deduction
         from ..services.payment_service import confirm_upi_payment
-        confirmed_order = confirm_upi_payment(
-            db=db,
-            org_id=conv.organization_id,
-            customer_phone=payload.customer_phone,
-            amount=payload.amount,
-            order_ref=payload.order_ref,
-            payment_id=payload.payment_id,
-        )
+        try:
+            confirmed_order = confirm_upi_payment(
+                db=db,
+                org_id=conv.organization_id,
+                customer_phone=payload.customer_phone,
+                amount=payload.amount,
+                order_ref=payload.order_ref,
+                payment_id=payload.payment_id,
+            )
+        except ValueError as amt_err:
+            raise HTTPException(status_code=400, detail=str(amt_err))
 
         # Apply changes
         meta = dict(conv.metadata_ or {})

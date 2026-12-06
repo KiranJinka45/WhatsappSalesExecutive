@@ -10,28 +10,39 @@ export default function PublicCatalog({ tenantSlug }) {
   const queryParams = new URLSearchParams(window.location.search);
   const category = queryParams.get('category') || '';
   const maxPrice = queryParams.get('max_price') || '';
+  const sku = queryParams.get('sku') || '';
 
   useEffect(() => {
     fetchProducts();
-  }, [tenantSlug, category, maxPrice]);
+  }, [tenantSlug, category, maxPrice, sku]);
 
   const fetchProducts = async () => {
     try {
       setLoading(true);
-      const url = `/api/catalog/public/products?tenant_slug=${tenantSlug}&category=${category}&max_price=${maxPrice}`;
+      const params = new URLSearchParams({ tenant_slug: tenantSlug });
+      if (category.trim()) params.set('category', category.trim());
+      if (maxPrice.trim()) params.set('max_price', maxPrice.trim());
+      if (sku.trim()) params.set('sku', sku.trim());
+      const url = `/api/catalog/public/products?${params.toString()}`;
       const res = await apiFetch(url);
       if (res.ok) {
         const data = await res.json();
         setProducts(data);
       } else {
-        const errData = await res.json();
+        const errData = await res.json().catch(() => ({}));
         setError(errData.detail || 'Failed to load catalog.');
       }
-    } catch (err) {
+    } catch {
       setError('Connection error. Please try again.');
     } finally {
       setLoading(false);
     }
+  };
+
+  const safeImageUrl = (raw) => {
+    if (typeof raw !== 'string') return 'https://via.placeholder.com/300';
+    const trimmed = raw.trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : 'https://via.placeholder.com/300';
   };
 
   const capitalize = (str) => {
@@ -83,7 +94,7 @@ export default function PublicCatalog({ tenantSlug }) {
             <div key={product.id} className="glass-panel card-hover" style={styles.card}>
               <div style={styles.imageContainer}>
                 <img 
-                  src={product.image_url} 
+                  src={safeImageUrl(product.image_url)} 
                   alt={product.name} 
                   style={styles.image} 
                   onError={(e) => { e.target.src = 'https://via.placeholder.com/300'; }}

@@ -305,11 +305,18 @@ def confirm_upi_payment(
         )
 
     if order is None and customer_phone:
+        clean_digits = re.sub(r"\D", "", str(customer_phone))
+        phone_variants = {str(customer_phone).strip()}
+        if clean_digits:
+            phone_variants.add(clean_digits)
+            phone_variants.add(f"+{clean_digits}")
+            if len(clean_digits) == 10:
+                phone_variants.add(f"+91{clean_digits}")
         candidates = (
             db.query(models.Order)
             .filter(
                 models.Order.organization_id == org_id,
-                models.Order.customer_phone == customer_phone,
+                models.Order.customer_phone.in_(list(phone_variants)),
                 models.Order.status.in_(["pending", "payment_sent"]),
             )
             .order_by(models.Order.created_at.desc())
@@ -328,6 +335,14 @@ def confirm_upi_payment(
 
     if order is None:
         return None
+
+    if amount is not None:
+        paid_amt = Decimal(str(amount)).quantize(Decimal("0.01"))
+        expected_amt = Decimal(str(order.total_amount)).quantize(Decimal("0.01"))
+        if paid_amt < expected_amt:
+            raise ValueError(
+                f"Paid amount Rs.{paid_amt} is less than order total Rs.{expected_amt} for order {order.order_ref or order.id}."
+            )
 
     # If the order was created without an upfront reservation hold (e.g. non-UPI pending),
     # ensure stock deduction is finalized here. UPI orders already reserved stock at checkout.

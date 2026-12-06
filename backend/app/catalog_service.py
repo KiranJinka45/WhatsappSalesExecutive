@@ -43,6 +43,7 @@ class CatalogRow(BaseModel):
 
 from urllib.parse import urlparse
 import ipaddress
+import socket
 
 def is_safe_image_url(url: str) -> bool:
     """
@@ -62,11 +63,26 @@ def is_safe_image_url(url: str) -> bool:
         # Try parsing as IP address to catch private ranges
         try:
             ip = ipaddress.ip_address(hostname_lower)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
                 return False
         except ValueError:
-            # Domain name, allowed
-            pass
+            # Domain name: also verify DNS resolution doesn't point to private/loopback IP (DNS rebinding defense)
+            try:
+                addr_info = socket.getaddrinfo(hostname_lower, None)
+                for entry in addr_info:
+                    resolved_ip_str = entry[4][0].split("%")[0]
+                    resolved_ip = ipaddress.ip_address(resolved_ip_str)
+                    if (
+                        resolved_ip.is_private
+                        or resolved_ip.is_loopback
+                        or resolved_ip.is_link_local
+                        or resolved_ip.is_reserved
+                        or resolved_ip.is_multicast
+                    ):
+                        return False
+            except socket.gaierror:
+                # Offline/unresolvable domain in unit tests or mock environments: allow syntactic domain
+                pass
         return True
     except Exception:
         return False

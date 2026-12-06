@@ -575,12 +575,14 @@ def toggle_emergency_kill_switch(
     from datetime import datetime, timezone
     from ..connection_manager import manager
 
+    from sqlalchemy.orm.attributes import flag_modified
     policies = dict(org.policies or {})
     policies["emergency_kill_switch"] = payload.active
     policies["kill_switch_reason"] = payload.reason or ""
     policies["kill_switch_updated_at"] = datetime.now(timezone.utc).isoformat()
     policies["kill_switch_updated_by"] = str(current_user.id)
     org.policies = policies
+    flag_modified(org, "policies")
     db.commit()
     db.refresh(org)
 
@@ -747,9 +749,15 @@ async def save_instagram_config(
     Encrypts and persists Instagram Page ID and Page Access Token.
     Queries Meta Graph API to automatically discover the linked Instagram Business Account ID.
     """
+    import re
     from ..security import encrypt_token
     
     clean_page_id = payload.page_id.strip()
+    if not clean_page_id or ".." in clean_page_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", clean_page_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid Instagram Page ID format."
+        )
     clean_token = payload.access_token.strip()
     
     ig_account_id = payload.instagram_business_account_id
@@ -786,8 +794,17 @@ async def save_instagram_config(
         org.instagram_business_account_id = str(ig_account_id)
     org.is_instagram_connected = True
     
-    db.commit()
-    db.refresh(org)
+    try:
+        db.commit()
+        db.refresh(org)
+    except Exception as db_err:
+        db.rollback()
+        if "unique" in str(db_err).lower() or "instagram_business_account_id" in str(db_err).lower():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This Instagram Business Account is already connected to another brand."
+            )
+        raise
     
     return {
         "status": "success",
@@ -818,10 +835,13 @@ async def test_instagram_connection(
         except Exception:
             token = org.instagram_access_token
         
-    page_id = (payload and payload.page_id) or org.instagram_page_id
+    import re
+    page_id = str((payload and payload.page_id) or org.instagram_page_id or "").strip()
     
     if not token or not page_id:
         return {"ok": False, "error": "Instagram credentials not configured"}
+    if ".." in page_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", page_id):
+        return {"ok": False, "error": "Invalid Instagram Page ID format"}
         
     api_ver = getattr(settings, "META_API_VERSION", "v21.0")
     

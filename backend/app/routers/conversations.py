@@ -214,8 +214,16 @@ def log_recommendation_feedback(
     """
     Saves merchant thumbs up / down feedback for individual recommendations to build a supervised NLU database.
     """
-    # Verify message exists
-    msg = db.query(models.Message).filter(models.Message.id == feedback.message_id).first()
+    # Verify message exists and belongs to a conversation in the active organization
+    msg = (
+        db.query(models.Message)
+        .join(models.Conversation, models.Message.conversation_id == models.Conversation.id)
+        .filter(
+            models.Message.id == feedback.message_id,
+            models.Conversation.organization_id == org.id,
+        )
+        .first()
+    )
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
 
